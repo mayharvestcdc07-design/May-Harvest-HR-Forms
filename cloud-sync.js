@@ -22,6 +22,7 @@
 
   let supabaseClient = null;
   let isSyncing = false;
+  let isApplyingCloudData = false;
   let syncTimeout = null;
   let lastServerUpdatedAt = '';
 
@@ -54,6 +55,7 @@
   const origSetItem = localStorage.setItem.bind(localStorage);
   localStorage.setItem = function (key, value) {
     origSetItem(key, value);
+    if (isApplyingCloudData) return;
     if (key === STORAGE_KEY) {
       schedulePushSync();
     }
@@ -173,11 +175,12 @@
     }
 
     if (cloudData) {
+      isApplyingCloudData = true;
       try {
         const localRaw = localStorage.getItem(STORAGE_KEY);
         const localData = localRaw ? JSON.parse(localRaw) : { requests: {}, accounts: {}, audit: [], settings: {} };
 
-        // Non-destructive merge
+        // Timestamp-aware non-destructive merge
         const merged = mergeHrDatasets(localData, cloudData);
         origSetItem(STORAGE_KEY, JSON.stringify(merged));
 
@@ -198,21 +201,154 @@
         console.log('[MHC HR] Synced with ' + source);
       } catch (err) {
         console.error('[MHC HR] Merge error:', err);
+      } finally {
+        setTimeout(() => { isApplyingCloudData = false; }, 150);
       }
     }
 
     isSyncing = false;
   }
 
+  function parseTs(v) {
+    if (!v) return 0;
+    const t = new Date(v).getTime();
+    return isNaN(t) ? 0 : t;
+  }
+
+  function reqLatestTs(r) {
+    if (!r || typeof r !== 'object') return 0;
+    let max = Math.max(parseTs(r.updatedAt), parseTs(r.filed));
+    if (Array.isArray(r.history)) {
+      for (let i = 0; i < r.history.length; i++) {
+        const ht = parseTs(r.history[i] && r.history[i].ts);
+        if (ht > max) max = ht;
+      }
+    }
+    return max;
+  }
+
+  function hasNonEmptyProps(obj) {
+    if (!obj || typeof obj !== 'object') return false;
+    return Object.keys(obj).some(k => {
+      if (k === '_updatedAt') return false;
+      const v = obj[k];
+      if (Array.isArray(v)) return v.length > 0;
+      if (v && typeof v === 'object') return Object.keys(v).length > 0;
+      return v !== '' && v != null;
+    });
+  }
+
+  function mergeFormsMap(localForms, cloudForms) {
+    const out = {};
+    const keys = new Set([...Object.keys(cloudForms || {}), ...Object.keys(localForms || {})]);
+    keys.forEach(k => {
+      if (k === '_updatedAt') return;
+      const lf = localForms && localForms[k];
+      const cf = cloudForms && cloudForms[k];
+      if (lf && !cf) { out[k] = lf; return; }
+      if (cf && !lf) { out[k] = cf; return; }
+      if (!lf && !cf) return;
+      const lt = parseTs(lf._updatedAt);
+      const ct = parseTs(cf._updatedAt);
+      if (lt > ct) { out[k] = Object.assign({}, cf, lf); return; }
+      if (ct > lt) { out[k] = Object.assign({}, lf, cf); return; }
+      const mergedForm = Object.assign({}, lf, cf);
+      ['code', 'rev', 'eff'].forEach(f => {
+        if (!String(mergedForm[f] || '').trim() && String((lf || {})[f] || '').trim()) {
+          mergedForm[f] = lf[f];
+        }
+      });
+      out[k] = mergedForm;
+    });
+    const maxTs = Math.max(parseTs(localForms && localForms._updatedAt), parseTs(cloudForms && cloudForms._updatedAt));
+    if (maxTs > 0) out._updatedAt = new Date(maxTs).toISOString();
+    return out;
+  }
+
   function mergeHrDatasets(local, cloud) {
-    const res = {
-      requests: Object.assign({}, cloud.requests || {}, local.requests || {}),
-      accounts: Object.assign({}, cloud.accounts || {}, local.accounts || {}),
-      audit: Array.isArray(cloud.audit) ? cloud.audit : (local.audit || []),
-      settings: Object.assign({}, cloud.settings || {}, local.settings || {}),
+    const lReq = (local && local.requests && typeof local.requests === 'object') ? local.requests : {};
+    const cReq = (cloud && cloud.requests && typeof cloud.requests === 'object') ? cloud.requests : {};
+    const requests = {};
+    new Set([...Object.keys(cReq), ...Object.keys(lReq)]).forEach(id => {
+      const lr = lReq[id];
+      const cr = cReq[id];
+      if (lr && !cr) { requests[id] = lr; return; }
+      if (cr && !lr) { requests[id] = cr; return; }
+      const lt = reqLatestTs(lr);
+      const ct = reqLatestTs(cr);
+      if (ct > lt) {
+        requests[id] = cr;
+      } else if (lt > ct) {
+        requests[id] = lr;
+      } else {
+        const lh = Array.isArray(lr.history) ? lr.history.length : 0;
+        const ch = Array.isArray(cr.history) ? cr.history.length : 0;
+        requests[id] = ch >= lh ? cr : lr;
+      }
+    });
+
+    const lAcc = (local && local.accounts && typeof local.accounts === 'object') ? local.accounts : {};
+    const cAcc = (cloud && cloud.accounts && typeof cloud.accounts === 'object') ? cloud.accounts : {};
+    const accounts = {};
+    new Set([...Object.keys(cAcc), ...Object.keys(lAcc)]).forEach(id => {
+      const la = lAcc[id];
+      const ca = cAcc[id];
+      if (la && !ca) { accounts[id] = la; return; }
+      if (ca && !la) { accounts[id] = ca; return; }
+      const lt = parseTs(la.updatedAt);
+      const ct = parseTs(ca.updatedAt);
+      if (lt > ct) accounts[id] = la;
+      else accounts[id] = ca;
+    });
+
+    const lSet = (local && local.settings && typeof local.settings === 'object') ? local.settings : {};
+    const cSet = (cloud && cloud.settings && typeof cloud.settings === 'object') ? cloud.settings : {};
+    const settings = {};
+    new Set(['app', 'forms', 'rev', ...Object.keys(cSet), ...Object.keys(lSet)]).forEach(k => {
+      const ls = lSet[k];
+      const cs = cSet[k];
+      if (!ls && !cs) return;
+      if (ls && !cs) { settings[k] = ls; return; }
+      if (cs && !ls) { settings[k] = cs; return; }
+      const lHas = hasNonEmptyProps(ls);
+      const cHas = hasNonEmptyProps(cs);
+      const lt = parseTs(ls._updatedAt);
+      const ct = parseTs(cs._updatedAt);
+      if (lt > ct) {
+        settings[k] = (k === 'forms') ? Object.assign({}, cs, ls) : ls;
+      } else if (ct > lt) {
+        settings[k] = (k === 'forms') ? Object.assign({}, ls, cs) : cs;
+      } else if (lHas && !cHas) {
+        settings[k] = ls;
+      } else if (cHas && !lHas) {
+        settings[k] = cs;
+      } else if (k === 'forms') {
+        settings[k] = mergeFormsMap(ls, cs);
+      } else {
+        settings[k] = cs;
+      }
+    });
+
+    const audMap = new Map();
+    const audList = []
+      .concat(Array.isArray(cloud && cloud.audit) ? cloud.audit : [])
+      .concat(Array.isArray(local && local.audit) ? local.audit : []);
+    audList.forEach(item => {
+      if (!item || typeof item !== 'object') return;
+      const key = item.id || ((item.ts || '') + '|' + (item.by || '') + '|' + (item.act || ''));
+      if (!audMap.has(key)) audMap.set(key, item);
+    });
+    const audit = Array.from(audMap.values())
+      .sort((a, b) => String(b.ts || '').localeCompare(String(a.ts || '')))
+      .slice(0, 500);
+
+    return {
+      requests,
+      accounts,
+      audit,
+      settings,
       lastUpdated: new Date().toISOString()
     };
-    return res;
   }
 
   function setCloudStatus(online, text) {
@@ -250,7 +386,12 @@
   window.MhcCloudSync = {
     push: schedulePushSync,
     pull: function () { return pullDataFromClouds(true); },
-    status: setCloudStatus
+    forceSync: function () {
+      if (syncTimeout) clearTimeout(syncTimeout);
+      return pushDataToClouds();
+    },
+    status: setCloudStatus,
+    _mergeHrDatasets: mergeHrDatasets
   };
 
   function startWatchdog() {

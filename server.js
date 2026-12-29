@@ -101,6 +101,104 @@ setInterval(() => {
   createBackup('interval');
 }, 6 * 60 * 60 * 1000);
 
+function parseTs(v) {
+  if (!v) return 0;
+  const t = new Date(v).getTime();
+  return isNaN(t) ? 0 : t;
+}
+
+function reqLatestTs(r) {
+  if (!r || typeof r !== 'object') return 0;
+  let max = Math.max(parseTs(r.updatedAt), parseTs(r.filed));
+  if (Array.isArray(r.history)) {
+    for (let i = 0; i < r.history.length; i++) {
+      const ht = parseTs(r.history[i] && r.history[i].ts);
+      if (ht > max) max = ht;
+    }
+  }
+  return max;
+}
+
+function hasNonEmptyProps(obj) {
+  if (!obj || typeof obj !== 'object') return false;
+  return Object.keys(obj).some(k => {
+    if (k === '_updatedAt') return false;
+    const v = obj[k];
+    if (Array.isArray(v)) return v.length > 0;
+    if (v && typeof v === 'object') return Object.keys(v).length > 0;
+    return v !== '' && v != null;
+  });
+}
+
+function mergeHrDatasetsServer(current, incoming) {
+  const cReq = (current && current.requests && typeof current.requests === 'object') ? current.requests : {};
+  const iReq = (incoming && incoming.requests && typeof incoming.requests === 'object') ? incoming.requests : {};
+  const requests = {};
+  new Set([...Object.keys(cReq), ...Object.keys(iReq)]).forEach(id => {
+    const cr = cReq[id], ir = iReq[id];
+    if (ir && !cr) { requests[id] = ir; return; }
+    if (cr && !ir) { requests[id] = cr; return; }
+    const ct = reqLatestTs(cr), it = reqLatestTs(ir);
+    if (it > ct) requests[id] = ir;
+    else if (ct > it) requests[id] = cr;
+    else {
+      const ch = Array.isArray(cr.history) ? cr.history.length : 0;
+      const ih = Array.isArray(ir.history) ? ir.history.length : 0;
+      requests[id] = ih >= ch ? ir : cr;
+    }
+  });
+
+  const cAcc = (current && current.accounts && typeof current.accounts === 'object') ? current.accounts : {};
+  const iAcc = (incoming && incoming.accounts && typeof incoming.accounts === 'object') ? incoming.accounts : {};
+  const accounts = {};
+  new Set([...Object.keys(cAcc), ...Object.keys(iAcc)]).forEach(id => {
+    const ca = cAcc[id], ia = iAcc[id];
+    if (ia && !ca) { accounts[id] = ia; return; }
+    if (ca && !ia) { accounts[id] = ca; return; }
+    const ct = parseTs(ca.updatedAt), it = parseTs(ia.updatedAt);
+    accounts[id] = it > ct ? ia : ca;
+  });
+
+  const cSet = (current && current.settings && typeof current.settings === 'object') ? current.settings : {};
+  const iSet = (incoming && incoming.settings && typeof incoming.settings === 'object') ? incoming.settings : {};
+  const settings = {};
+  new Set(['app', 'forms', 'rev', ...Object.keys(cSet), ...Object.keys(iSet)]).forEach(k => {
+    const cs = cSet[k], is = iSet[k];
+    if (!cs && !is) return;
+    if (is && !cs) { settings[k] = is; return; }
+    if (cs && !is) { settings[k] = cs; return; }
+    const cHas = hasNonEmptyProps(cs), iHas = hasNonEmptyProps(is);
+    const ct = parseTs(cs._updatedAt), it = parseTs(is._updatedAt);
+    if (it > ct) settings[k] = (k === 'forms') ? Object.assign({}, cs, is) : is;
+    else if (ct > it) settings[k] = (k === 'forms') ? Object.assign({}, is, cs) : cs;
+    else if (iHas && !cHas) settings[k] = is;
+    else if (cHas && !iHas) settings[k] = cs;
+    else if (k === 'forms') settings[k] = Object.assign({}, cs, is);
+    else settings[k] = is;
+  });
+
+  const audMap = new Map();
+  []
+    .concat(Array.isArray(current && current.audit) ? current.audit : [])
+    .concat(Array.isArray(incoming && incoming.audit) ? incoming.audit : [])
+    .forEach(item => {
+      if (!item || typeof item !== 'object') return;
+      const key = item.id || ((item.ts || '') + '|' + (item.by || '') + '|' + (item.act || ''));
+      if (!audMap.has(key)) audMap.set(key, item);
+    });
+  const audit = Array.from(audMap.values())
+    .sort((a, b) => String(b.ts || '').localeCompare(String(a.ts || '')))
+    .slice(0, 500);
+
+  return {
+    requests,
+    accounts,
+    audit,
+    settings,
+    lastUpdated: new Date().toISOString()
+  };
+}
+
 const server = http.createServer((req, res) => {
   const parsedUrl = url.parse(req.url, true);
   const pathname = parsedUrl.pathname;
@@ -140,14 +238,8 @@ const server = http.createServer((req, res) => {
           const incoming = JSON.parse(body);
           const current = loadDatabase();
 
-          // Non-destructive merge
-          const merged = {
-            requests: Object.assign({}, current.requests, incoming.requests || {}),
-            accounts: Object.assign({}, current.accounts, incoming.accounts || {}),
-            audit: (incoming.audit && incoming.audit.length >= current.audit.length) ? incoming.audit : current.audit,
-            settings: Object.assign({}, current.settings, incoming.settings || {}),
-            lastUpdated: new Date().toISOString()
-          };
+          // Timestamp-aware non-destructive merge
+          const merged = mergeHrDatasetsServer(current, incoming);
 
           saveDatabase(merged);
           res.writeHead(200, { 'Content-Type': 'application/json' });

@@ -57,16 +57,32 @@ textarea{min-height:70px;resize:vertical}
 #admin th,#admin td{border-bottom:1px solid var(--line);padding:7px 6px;text-align:left}
 .mini{padding:5px 10px;border-radius:6px;border:1px solid var(--accent);background:transparent;color:var(--accent);cursor:pointer;font:inherit}
 .msg{margin-top:8px;font-size:13px}.hint{color:var(--mute);font-size:12.5px;margin:2px 0 0}
+.comp-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin-top:8px}
+.comp-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px}
+.dc-bar{display:inline-flex;flex-wrap:wrap;gap:6px 12px;align-items:center;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:6px 10px;font-size:12.5px;color:var(--mute);margin-top:6px}
+.dc-bar b{color:var(--ink)}
+.dc-ok{color:var(--accent);font-weight:600}
+#compPrint{display:none}
 @media print{
- body{background:#fff}header,.tabs,.panel.ctl,#admin,.noprint{display:none !important}
+ body{background:#fff}header,.tabs,.panel.ctl,#admin,.noprint,#cloud-sync-pill{display:none !important}
  main{display:block;margin:0;padding:0;max-width:none}.panel{border:0;padding:0;background:none}
  .sheet{border:0;padding:0;min-width:0}
+ body.print-comp main,body.print-comp #admin{display:none !important}
+ body.print-comp #compPrint{display:block !important;background:#fff;color:#111;padding:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;font-size:11px}
+ #compPrint h2{margin:4px 0;font-size:16px;text-transform:uppercase;text-align:center}
+ #compPrint table{width:100%;border-collapse:collapse;margin-top:10px;font-size:10px}
+ #compPrint th,#compPrint td{border:1px solid #444;padding:4px 5px;text-align:left;vertical-align:top;word-break:break-word}
+ #compPrint th{background:#eee;font-weight:700}
+ #compPrint .c-kpis{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;font-size:10.5px}
+ #compPrint .c-kpi{border:1px solid #777;padding:4px 8px;border-radius:4px}
+ #compPrint .c-sig{display:grid;grid-template-columns:repeat(3,1fr);gap:24px;margin-top:26px;text-align:center;font-size:10.5px}
+ #compPrint .c-sig div{border-top:1px solid #111;padding-top:4px}
 }
 </style>
 <script src="cloud-sync.js"></script>
 </head>
 <body>
-<header><h1 id="apptitle">HR Forms</h1><button id="ttlEdit" class="mini hide" onclick="editTitle()" style="margin-top:6px">Edit title</button><p id="who">Fill in a form, print it, or submit it for approval.</p></header>
+<header><h1 id="apptitle">HR Forms</h1><button id="ttlEdit" class="mini hide" onclick="editTitle()" style="margin-top:6px">Edit title</button><p id="who">Fill in a form, print it, or submit it for approval.</p><div id="hdrDc" class="sm" style="margin-top:3px"></div></header>
 <div class="tabs" id="tabs"></div>
 <main class="hide">
   <div class="panel ctl"><div id="common"></div><div id="specific"></div>
@@ -75,6 +91,7 @@ textarea{min-height:70px;resize:vertical}
   <div class="panel wrap"><div class="sheet" id="sheet"></div></div>
 </main>
 <section id="admin"></section>
+<div id="compPrint"></div>
 <script>
 var $=function(i){return document.getElementById(i)};
 var DEPTS=["Basic","Further","Blast","CCM","Warehouse","Quality","Scaler","Dry Warehouse","E&M","PFRP","24 Chicken","Utility","Canteen","Admin","BLGM","Security Guard"];
@@ -253,17 +270,17 @@ function can(t){
   
   if (r === "HR") {
     // All access except Document Control and Accounts; Viewing Guard Gate
-    return ["approvals", "gate", "dashboard", "status"].indexOf(t) >= 0;
+    return ["approvals", "gate", "dashboard", "status", "compilation"].indexOf(t) >= 0;
   }
   
   if (r === "Operations Manager") {
     // Viewing only: Dashboard, Guard Gate. Access: Home, Approvals, Status
-    return ["approvals", "gate", "dashboard", "status"].indexOf(t) >= 0;
+    return ["approvals", "gate", "dashboard", "status", "compilation"].indexOf(t) >= 0;
   }
   
   if (r === "Department Head" || r === "Team Leader" || r === "Agency Coordinator") {
     // Respective dept/agency only
-    return ["approvals", "gate", "dashboard", "status"].indexOf(t) >= 0;
+    return ["approvals", "gate", "dashboard", "status", "compilation"].indexOf(t) >= 0;
   }
   
   return false;
@@ -337,11 +354,14 @@ try {
   if (cached) LOCAL_DB = Object.assign(LOCAL_DB, JSON.parse(cached));
 } catch(e) {}
 
-function saveLocalDb() {
+function saveLocalDb(skipPush, forceNow) {
   try {
     localStorage.setItem(DB_STORAGE_KEY, JSON.stringify(LOCAL_DB));
   } catch(e) {}
-  if (window.MhcCloudSync && typeof window.MhcCloudSync.push === 'function') {
+  if (skipPush) return;
+  if (forceNow && window.MhcCloudSync && typeof window.MhcCloudSync.forceSync === 'function') {
+    window.MhcCloudSync.forceSync();
+  } else if (window.MhcCloudSync && typeof window.MhcCloudSync.push === 'function') {
     window.MhcCloudSync.push();
   }
 }
@@ -367,7 +387,7 @@ SEED_ACCOUNTS.forEach(function(acc) {
 if (!LOCAL_DB.requests) LOCAL_DB.requests = {};
 if (!LOCAL_DB.audit) LOCAL_DB.audit = [];
 if (!LOCAL_DB.settings) LOCAL_DB.settings = {};
-saveLocalDb();
+saveLocalDb(true);
 
 var _colListeners = {};
 window._notifyCol = function(col) {
@@ -449,15 +469,43 @@ function log(act,ref){if(!DB)return;var id=Date.now()+"-"+Math.random().toString
 function editTitle(){if(role()!="Administrator")return;var t=(SET.app&&SET.app.title)||$("apptitle").textContent;$("apptitle").innerHTML="<input id='ttl_in' value='"+esc(t)+"' style='font-size:18px;max-width:420px'> <button class='mini' onclick='saveTitle()'>Save</button> <button class='mini' onclick='draw()'>Cancel</button>";$("ttl_in").focus()}
 function saveTitle(){var v=$("ttl_in").value.trim();if(!v||role()!="Administrator")return;SET.app=SET.app||{};SET.app.title=v;saveSet("app");draw()}
 function canDoc(){return role()=="Administrator"||role()=="Document Control"}
-function saveSet(k){if(DB&&canDoc())DB.collection("settings").doc(k).set(SET[k]).then(function(){log("Updated document control: "+k)}).catch(function(){})}
+var COMP={form:"",status:"",agency:"",dept:"",from:"",to:"",q:""};
+var DOC_REG_KEYS=FK.map(function(k){return [k,FORMS[k].title]}).concat([["compilation","HR Forms Master Compilation Report"]]);
+function getFormDC(k){
+ var own=(SET.forms&&SET.forms[k])||{};
+ var app=SET.app||{};
+ var code=String(own.code||"").trim()||String(app.code||"").trim();
+ var rev=String(own.rev||"").trim()||String(app.ver||"").trim();
+ var eff=String(own.eff||"").trim()||String(app.eff||"").trim();
+ var hasOwn=!!(String(own.code||"").trim()||String(own.rev||"").trim()||String(own.eff||"").trim());
+ return {code:code,rev:rev,eff:eff,inherited:!hasOwn&&!!(code||rev||eff)};
+}
+function renderHdrDc(){
+ var el=$("hdrDc");if(!el)return;
+ var a=SET.app||{};
+ if(a.code||a.ver||a.eff){
+  el.innerHTML="Doc. Code: <b>"+esc(a.code||"\u2014")+"</b> &middot; Rev. No.: <b>"+esc(a.ver||"\u2014")+"</b> &middot; Effectivity: <b>"+(a.eff?fmt("date",a.eff):"\u2014")+"</b>";
+ }else{
+  el.innerHTML="";
+ }
+}
+function saveSet(k,silent){
+ if(!DB||!canDoc())return Promise.resolve();
+ SET[k]=SET[k]||{};
+ SET[k]._updatedAt=new Date().toISOString();
+ return DB.collection("settings").doc(k).set(SET[k]).then(function(){
+  if(window.MhcCloudSync&&typeof window.MhcCloudSync.forceSync==="function")window.MhcCloudSync.forceSync();
+  if(!silent)log("Updated document control: "+k);
+ }).catch(function(){});
+}
 function initDb(){
   sub("requests",function(a){REQ=a});
   sub("accounts",function(a){USERS=a});
   sub("audit",function(a){AUD=a.sort(function(x,y){return x.ts<y.ts?1:-1})});
-  DB.collection("settings").onSnapshot(function(s){s.docs.forEach(function(x){SET[x.id]=x.data()});if(!SET.rev.list)SET.rev.list=[];draw()},function(){});
+  DB.collection("settings").onSnapshot(function(s){s.docs.forEach(function(x){SET[x.id]=x.data()});if(!SET.forms)SET.forms={};if(!SET.rev)SET.rev={list:[]};if(!SET.rev.list)SET.rev.list=[];draw()},function(){});
 }
 /* ---------- forms ---------- */
-function dcBox(){var d=SET.forms[cur]||{};
+function dcBox(k){var d=getFormDC(k||cur);
  return"<div style='text-align:center;font-size:12px;margin:3px 0 0'>Doc. No.: <b>"+esc(d.code||"\u2014")+"</b> &nbsp;|&nbsp; Rev. No.: <b>"+esc(d.rev||"\u2014")+"</b> &nbsp;|&nbsp; Effectivity: <b>"+(d.eff?fmt("date",d.eff):"\u2014")+"</b></div>"}
 function renderSheet(){
   var F=FORMS[cur],all=COMMON.concat(F.fields).filter(vis),direct=data.agency==AGENCIES[0];
@@ -578,8 +626,8 @@ function submitReq(){
  if(!DB)return fm("Submitting needs a signed-in claude.ai viewer. You can still print this form.");
  var id="HR"+new Date().toISOString().slice(2,10).replace(/-/g,"")+"-"+Math.random().toString(36).slice(2,6).toUpperCase();
  var d=Object.assign({},data);
- DB.collection("requests").doc(id).set({form:cur,title:FORMS[cur].title,agency:d.agency,dept:d.dept,name:nm(d),data:d,status:"Pending",filed:new Date().toISOString(),history:[{by:nm(d),role:"Applicant",act:"Submitted",ts:new Date().toISOString()}]})
- .then(function(){log("Submitted "+FORMS[cur].title,id);fm("Submitted. Reference no. "+id+" \u2014 keep it to track the request.",true)}).catch(function(){fm("Could not submit. Please try again.")})}
+ DB.collection("requests").doc(id).set({form:cur,title:FORMS[cur].title,agency:d.agency,dept:d.dept,name:nm(d),data:d,status:"Pending",filed:new Date().toISOString(),updatedAt:new Date().toISOString(),history:[{by:nm(d),role:"Applicant",act:"Submitted",ts:new Date().toISOString()}]})
+ .then(function(){log("Submitted "+FORMS[cur].title,id);if(window.MhcCloudSync&&typeof window.MhcCloudSync.forceSync==="function")window.MhcCloudSync.forceSync();fm("Submitted. Reference no. "+id+" \u2014 keep it to track the request.",true)}).catch(function(){fm("Could not submit. Please try again.")})}
 function openReq(id){
   var r=REQ.filter(function(x){return x.id==id})[0];
   if(!r)return;
@@ -624,13 +672,13 @@ function tabsHtml(){
   // Employees (Logged out) and full access staff
   t = [["home", "Home"]].concat(FK.map(function(k){ return [k, FORMS[k].label]; }));
   
-  [["approvals","Approvals"],["gate","Guard Gate"],["dashboard","Dashboard"],["status","Status"],["accounts","Accounts"],["doc","Document Control"]].forEach(function(x){
+  [["approvals","Approvals"],["gate","Guard Gate"],["dashboard","Dashboard"],["status","Status"],["compilation","Compilation"],["accounts","Accounts"],["doc","Document Control"]].forEach(function(x){
     if (can(x[0])) t.push(x);
   });
   
   if (ME) t.push(["pw", "Change Password"]);
   return t.map(function(x){return"<button class='"+(x[0]==cur?"on":"")+"' onclick=\"go('"+x[0]+"')\">"+x[1]+"</button>"}).join("")+
-    (ME?"<button class='r' onclick=\"logout()\">Log out ("+esc(ME.name)+")</button>":"");
+    (ME?"<button class='r' onclick=\"manualHrSync()\" title='Sync latest data from cloud'>🔄 Sync</button><button onclick=\"logout()\">Log out ("+esc(ME.name)+")</button>":"");
 }
 function go(k){
   if(FORMS[k]&&cur!=k){
@@ -657,11 +705,11 @@ function go(k){
 function draw(){
  var s=SET.app||{},ttl=s.title||"HR Forms \u2014 Agency Employees";$("apptitle").textContent=ttl;document.title=ttl;$("ttlEdit").className="mini"+(role()=="Administrator"?"":" hide");
  $("who").textContent=role()?"Signed in as "+(ME?ME.name+" \u2014 "+ME.role+(ME.scope?" ("+ME.scope+")":""):"Administrator"):"Fill in a form, print it, or submit it for approval.";
- if(["approvals","gate","dashboard","status","accounts","doc"].indexOf(cur)>=0&&!can(cur))cur="login";
+ if(["approvals","gate","dashboard","status","compilation","accounts","doc"].indexOf(cur)>=0&&!can(cur))cur="login";renderHdrDc();
  $("tabs").innerHTML=tabsHtml();
  var isF=!!FORMS[cur];$("admin").className=isF?"hide":"";document.querySelector("main").className=isF?"":"hide";
  if(isF){if(!$("f_msg").dataset.b||document.activeElement.tagName=="BODY"||true){var a=document.activeElement;if(!(a&&a.dataset&&a.dataset.k)){buildForm()}else renderSheet()}return}
- ({home:vHome,login:vLogin,approvals:vApprovals,gate:vGate,pw:vPw,dashboard:vDashboard,status:vStatus,accounts:vAccounts,doc:vDoc})[cur]()}
+ ({home:vHome,login:vLogin,approvals:vApprovals,gate:vGate,pw:vPw,dashboard:vDashboard,status:vStatus,compilation:vCompilation,accounts:vAccounts,doc:vDoc})[cur]()}
 document.addEventListener("input",function(e){var k=e.target.dataset&&e.target.dataset.k;if(k){data[k]=e.target.value;renderSheet()}});
 document.addEventListener("change",function(e){var t=e.target,k=t.dataset&&t.dataset.k;if(k){data[k]=t.value;if(k=="ltype")buildForm();else renderSheet()}
  var s=t.dataset&&t.dataset.s;if(s&&canDoc()){var p=s.split(".");SET[p[0]]=SET[p[0]]||{};SET[p[0]][p[1]]=t.value;saveSet(p[0]);draw()}});
@@ -804,10 +852,10 @@ function canGate(r){return r.form!="leave"&&r.form!="change_schedule"&&(["Approv
 function flag(r){return r.afterHours?"<br><b style='color:#e65100'>Allowed to exit as recommended by TL</b>":""}
 function offHrs(){var h=+new Date().toLocaleString("en-GB",{timeZone:"Asia/Manila",hour:"2-digit",hour12:false})%24;return h>=17||h<8}
 function act(id,a){var r=REQ.filter(function(x){return x.id==id})[0],k={Recommended:"recommend",Verified:"verify",Approved:"approve",Rejected:"reject"}[a];if(!r||!canAct(r,k))return;
- var rm=$("rm_"+id)?$("rm_"+id).value.trim():"",h=(r.history||[]).concat([{by:ME?ME.name:"Administrator",role:role(),act:a,ts:new Date().toISOString(),remark:rm}]),u={status:a,history:h};
+ var rm=$("rm_"+id)?$("rm_"+id).value.trim():"",nowIso=new Date().toISOString(),h=(r.history||[]).concat([{by:ME?ME.name:"Administrator",role:role(),act:a,ts:nowIso,remark:rm}]),u={status:a,history:h,updatedAt:nowIso};
  if(a=="Recommended"&&(r.form=="undertime"||r.form=="gatepass")&&offHrs())u.afterHours=true;
  if(a=="Approved")u.status=finalStatus(r.form,h);
- DB.collection("requests").doc(id).update(u).then(function(){log(a+" "+r.title+(u.afterHours?" (after-hours: allowed to exit)":""),id)}).catch(function(){alert("Could not save. Please try again.")})}
+ DB.collection("requests").doc(id).update(u).then(function(){log(a+" "+r.title+(u.afterHours?" (after-hours: allowed to exit)":""),id);if(window.MhcCloudSync&&typeof window.MhcCloudSync.forceSync==="function")window.MhcCloudSync.forceSync()}).catch(function(){alert("Could not save. Please try again.")})}
 function vGate(){var l=REQ.filter(function(r){return canGate(r)}).sort(function(a,b){return a.filed<b.filed?1:-1});
  function cell(r,k,lab){var h=(r.history||[]).filter(function(x){return x.act==k})[0];if(h)return"<b>"+dt(h.ts)+"</b><div class='sm'>"+esc(h.by)+"</div>";if(!canStampGate())return"<span class='sm' style='color:var(--mute)'>Awaiting guard stamp</span>";return"<button class='mini' onclick=\"gAct('"+r.id+"')\">"+lab+"</button>"}
  P("<div class='panel wrap'><h3>Guard on Duty \u2014 entry / exit</h3><p class='sm'>Mga fully approved na request lang ang lalabas dito. I-click ang button para ma-stamp ang kasalukuyang petsa at oras; ito na ang magiging actual time at mag-a-update sa status ng application. Hindi ipinapakita dito ang mga Leave form.</p><p class='sm'>Undertime at Gate Pass na na-recommend ng Team Leader pagkatapos ng 5:00 PM o bago mag-8:00 AM ay papahintulutan lumabas; ang verification at approval ay gagawin sa loob ng 8:00 AM\u20135:00 PM.</p><table><tr><th>Ref</th><th>Request</th><th>Employee</th><th>Dept / Agency</th><th>Status</th><th>Exit</th><th>Entry / Return</th><th></th></tr>"+
@@ -819,7 +867,7 @@ function gAct(id){var r=REQ.filter(function(x){return x.id==id})[0];if(!r||!can(
  else if(!e)a="Exit permitted";else if(r.form=="gatepass"&&!t)a="Return confirmed";else return;
  var h=(r.history||[]).concat([{by:ME?ME.name:"Administrator",role:role(),act:a,ts:new Date().toISOString()}]);
  if(r.form!="admission"&&(r.status=="Approved"||r.status=="Exited"))n=finalStatus(r.form,h);
- DB.collection("requests").doc(id).update({status:n,history:h}).then(function(){log(a+" "+r.title,id)}).catch(function(){alert("Could not save. Please try again.")})}
+ DB.collection("requests").doc(id).update({status:n,history:h,updatedAt:new Date().toISOString()}).then(function(){log(a+" "+r.title,id);if(window.MhcCloudSync&&typeof window.MhcCloudSync.forceSync==="function")window.MhcCloudSync.forceSync()}).catch(function(){alert("Could not save. Please try again.")})}
 function vDashboard(){var l=scoped(),role_=role(),all=role_=="Administrator"||role_=="HR";
  var N=function(f){return l.filter(f).length},pend=N(function(r){return r.status=="Pending"}),proc=N(function(r){return r.status=="Recommended"||r.status=="Verified"}),ok=N(function(r){return r.status=="Approved"||r.status=="Exited"||r.status=="Completed"}),rej=N(function(r){return r.status=="Rejected"});
  var K=function(t,v){return"<div class='kpi'><b>"+v+"</b>"+t+"</div>"};
@@ -835,6 +883,188 @@ function vDashboard(){var l=scoped(),role_=role(),all=role_=="Administrator"||ro
  "<div class='panel wrap' style='margin-top:14px'><h3>Summary per agency \u2014 by status</h3>"+(ar.length?tab(ar,sc,"Agency"):"<p class='sm'>No data yet.</p>")+"</div>"+
  "<div class='panel wrap' style='margin-top:14px'><h3>Summary per agency \u2014 by form</h3>"+(ar.length?tab(ar,fc,"Agency"):"<p class='sm'>No data yet.</p>")+"</div>"+
  "<div class='panel wrap' style='margin-top:14px'><h3>Summary per department</h3>"+(dp.length?tab(dp,sc,"Department"):"<p class='sm'>No data yet.</p>")+"</div>")}
+function manualHrSync(){
+ if(window.MhcCloudSync&&typeof window.MhcCloudSync.pull==="function"){
+  window.MhcCloudSync.pull().then(function(){draw();}).catch(function(){});
+ }else{draw();}
+}
+function saveBlobFile(filename,content,mime){
+ try{
+  var blob=new Blob([content],{type:mime||"text/plain;charset=utf-8"});
+  var url=URL.createObjectURL(blob);
+  var a=document.createElement("a");
+  a.href=url;a.download=filename;a.style.display="none";
+  document.body.appendChild(a);a.click();
+  setTimeout(function(){document.body.removeChild(a);URL.revokeObjectURL(url);},1000);
+ }catch(e){alert("Download unavailable in this browser.");}
+}
+function filteredCompilation(){
+ var q=(COMP.q||"").trim().toLowerCase();
+ return scoped().filter(function(r){
+  if(COMP.form&&r.form!==COMP.form)return false;
+  if(COMP.status&&r.status!==COMP.status)return false;
+  if(COMP.agency&&r.agency!==COMP.agency)return false;
+  if(COMP.dept&&r.dept!==COMP.dept)return false;
+  var fday=(r.filed||"").slice(0,10);
+  if(COMP.from&&fday<COMP.from)return false;
+  if(COMP.to&&fday>COMP.to)return false;
+  if(q){
+   var hay=[r.id,r.title,r.name,(r.data&&r.data.empid)||"",r.agency,r.dept,r.status,detail(r).replace(/<[^>]+>/g," ")].join(" ").toLowerCase();
+   if(hay.indexOf(q)<0)return false;
+  }
+  return true;
+ });
+}
+function resetCompFilters(){
+ COMP={form:"",status:"",agency:"",dept:"",from:"",to:"",q:""};
+ vCompilation();
+}
+function onCompSearch(el){
+ var pos=el.selectionStart||0;
+ COMP.q=el.value;
+ vCompilation();
+ var n=$("c_q");
+ if(n){n.focus();try{n.setSelectionRange(pos,pos);}catch(e){}}
+}
+function histEntry(r,act){
+ var h=(r&&r.history)||[];
+ for(var i=h.length-1;i>=0;i--){if(h[i]&&h[i].act===act)return h[i];}
+ return null;
+}
+function compFilename(ext){
+ var dc=getFormDC("compilation");
+ var code=(dc.code||"HRFORMS").replace(/[^\w\-]+/g,"");
+ var d=(new Date()).toISOString().slice(0,10).replace(/-/g,"");
+ return code+"_HR_Forms_Compilation_"+d+ext;
+}
+function exportCompilationCsv(){
+ var list=filteredCompilation();
+ var dc=getFormDC("compilation");
+ var qv=function(v){return '"'+String(v==null?"":v).replace(/"/g,'""')+'"';};
+ var filters=[];
+ if(COMP.form)filters.push("Form: "+(FORMS[COMP.form]?FORMS[COMP.form].title:COMP.form));
+ if(COMP.status)filters.push("Status: "+COMP.status);
+ if(COMP.agency)filters.push("Agency: "+COMP.agency);
+ if(COMP.dept)filters.push("Dept: "+COMP.dept);
+ if(COMP.from||COMP.to)filters.push("Dates: "+(COMP.from||"Start")+" to "+(COMP.to||"Latest"));
+ if(COMP.q)filters.push("Search: "+COMP.q);
+ var meta=[
+  ["May Harvest Corporation — HR Forms Compilation Report"],
+  ["Document Code",dc.code||"","Revision No.",dc.rev||"","Effectivity Date",dc.eff?fmt("date",dc.eff):""],
+  ["Generated At",dt(new Date().toISOString()),"Generated By",ME?(ME.name+" ("+ME.role+")"):(role()||"User"),"Total Records",list.length],
+  ["Applied Filters",filters.length?filters.join(" | "):"All Records"],
+  [],
+  ["Form / Report Register","Document Code","Revision No.","Effectivity Date"]
+ ];
+ DOC_REG_KEYS.forEach(function(item){
+  var fdc=getFormDC(item[0]);
+  meta.push([item[1],fdc.code||"",fdc.rev||"",fdc.eff?fmt("date",fdc.eff):""]);
+ });
+ meta.push([]);
+ var hdr=["#","Ref No.","Date/Time Filed","Form Type","Form Doc Code","Employee ID","Employee Name","Agency / Employer","Department","Details","Status","Recommended By","Recommended At","Verified By","Verified At","Approved By","Approved At","Exit Time","Return / Entry Time","Latest Remarks"];
+ var rows=[hdr];
+ list.forEach(function(r,idx){
+  var fdc=getFormDC(r.form);
+  var hRec=histEntry(r,"Recommended"),hVer=histEntry(r,"Verified"),hApp=histEntry(r,"Approved");
+  var hEx=histEntry(r,"Exit permitted"),hRet=histEntry(r,"Return confirmed")||histEntry(r,"Entry permitted");
+  var rems=(r.history||[]).filter(function(x){return x&&x.remark}).map(function(x){return x.act+": "+x.remark}).join(" | ");
+  rows.push([
+   idx+1,r.id,dt(r.filed),r.title,fdc.code||"",(r.data&&r.data.empid)||"",r.name,r.agency,r.dept,
+   detail(r).replace(/<[^>]+>/g," ").replace(/&amp;/g,"&").replace(/&lt;/g,"<").replace(/&gt;/g,">").replace(/&quot;/g,'"'),
+   r.status,hRec?hRec.by:"",hRec?dt(hRec.ts):"",hVer?hVer.by:"",hVer?dt(hVer.ts):"",
+   hApp?hApp.by:"",hApp?dt(hApp.ts):"",hEx?dt(hEx.ts):"",hRet?dt(hRet.ts):"",rems
+  ]);
+ });
+ var csv="\ufeff"+meta.concat(rows).map(function(line){return line.map(qv).join(",")}).join("\r\n");
+ saveBlobFile(compFilename(".csv"),csv,"text/csv;charset=utf-8");
+}
+function compilationReportHtml(list){
+ var dc=getFormDC("compilation"),app=SET.app||{};
+ var filters=[];
+ if(COMP.form)filters.push("Form: "+(FORMS[COMP.form]?FORMS[COMP.form].title:COMP.form));
+ if(COMP.status)filters.push("Status: "+COMP.status);
+ if(COMP.agency)filters.push("Agency: "+COMP.agency);
+ if(COMP.dept)filters.push("Department: "+COMP.dept);
+ if(COMP.from||COMP.to)filters.push("Date Range: "+(COMP.from||"Start")+" to "+(COMP.to||"Latest"));
+ if(COMP.q)filters.push("Search: "+COMP.q);
+ var counts={};FK.forEach(function(k){counts[k]=0});
+ list.forEach(function(r){if(counts[r.form]!==undefined)counts[r.form]++});
+ var kpiHtml="<div class='c-kpis'><div class='c-kpi'><b>Total:</b> "+list.length+"</div>"+
+  FK.map(function(k){return "<div class='c-kpi'><b>"+esc(FORMS[k].label)+":</b> "+counts[k]+"</div>"}).join("")+"</div>";
+ var rowsHtml=list.map(function(r,idx){
+  var trail=(r.history||[]).map(function(h){return esc(h.act)+" \u2013 "+esc(h.by)+" ("+dt(h.ts)+")"+(h.remark?" ["+esc(h.remark)+"]":"")}).join("<br>");
+  return "<tr><td>"+(idx+1)+"</td><td><b>"+esc(r.id)+"</b></td><td>"+dt(r.filed)+"</td><td>"+esc(r.title)+"</td><td>"+esc(r.name)+((r.data&&r.data.empid)?"<br><small>ID: "+esc(r.data.empid)+"</small>":"")+"</td><td>"+esc(r.agency)+"<br><small>"+esc(r.dept)+"</small></td><td>"+detail(r)+"</td><td><b>"+esc(r.status)+"</b>"+flag(r)+"</td><td>"+trail+"</td></tr>";
+ }).join("")||"<tr><td colspan='9' style='text-align:center;padding:12px'>No applications match the selected filters.</td></tr>";
+ return "<div style='text-align:center;border-bottom:2px solid #111;padding-bottom:8px'>"+
+  "<div style='font-size:13px;font-weight:700;letter-spacing:.3px'>MAY HARVEST CORPORATION</div>"+
+  "<h2>HR Forms Master Compilation Report</h2>"+
+  "<div style='font-size:11.5px'>Document Code: <b>"+esc(dc.code||"\u2014")+"</b> &nbsp;|&nbsp; Rev. No.: <b>"+esc(dc.rev||"\u2014")+"</b> &nbsp;|&nbsp; Effectivity Date: <b>"+(dc.eff?fmt("date",dc.eff):"\u2014")+"</b></div>"+
+  "<div style='font-size:10.5px;color:#444;margin-top:3px'>Generated: "+dt(new Date().toISOString())+" &middot; By: "+esc(ME?(ME.name+" ("+ME.role+")"):(role()||"User"))+" &middot; Scope: "+esc(filters.length?filters.join(" | "):"All Applications")+"</div></div>"+
+  kpiHtml+
+  "<table><thead><tr><th>#</th><th>Ref No.</th><th>Date Filed</th><th>Form</th><th>Employee</th><th>Agency / Dept</th><th>Details</th><th>Status</th><th>Approval &amp; Gate Trail</th></tr></thead><tbody>"+rowsHtml+"</tbody></table>"+
+  "<div class='c-sig'><div><b>"+esc(app.prep||"\u00a0")+"</b><br>Prepared by</div><div><b>"+esc(app.rev||"\u00a0")+"</b><br>Reviewed by</div><div><b>"+esc(app.appr||"\u00a0")+"</b><br>Approved by</div></div>";
+}
+function printCompilation(){
+ var list=filteredCompilation();
+ var box=$("compPrint");
+ if(!box)return;
+ box.innerHTML=compilationReportHtml(list);
+ document.body.classList.add("print-comp");
+ try{window.print();}catch(e){alert("Print blocked — use Download HTML instead.");}
+ setTimeout(function(){document.body.classList.remove("print-comp");},800);
+}
+function downloadCompilationHtml(){
+ var list=filteredCompilation();
+ var body=compilationReportHtml(list);
+ var html="<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'><title>"+esc(compFilename(""))+"</title>"+
+  "<style>@page{size:landscape;margin:10mm}body{font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;font-size:11px;color:#111;max-width:1200px;margin:16px auto;padding:0 12px}"+
+  "h2{margin:4px 0;font-size:16px;text-transform:uppercase;text-align:center}"+
+  "table{width:100%;border-collapse:collapse;margin-top:10px;font-size:10.5px}th,td{border:1px solid #444;padding:5px 6px;text-align:left;vertical-align:top;word-break:break-word}th{background:#eee;font-weight:700}"+
+  ".c-kpis{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}.c-kpi{border:1px solid #777;padding:4px 8px;border-radius:4px}"+
+  ".c-sig{display:grid;grid-template-columns:repeat(3,1fr);gap:24px;margin-top:28px;text-align:center}.c-sig div{border-top:1px solid #111;padding-top:4px}"+
+  "@media print{.noprint{display:none!important}}</style></head><body>"+
+  "<div class='noprint' style='text-align:right;margin-bottom:10px'><button onclick='window.print()' style='padding:6px 14px;cursor:pointer'>Print / Save as PDF</button></div>"+
+  body+"</body></html>";
+ saveBlobFile(compFilename(".html"),html,"text/html;charset=utf-8");
+}
+function vCompilation(){
+ var list=filteredCompilation();
+ var dc=getFormDC("compilation");
+ var counts={};FK.forEach(function(k){counts[k]=0});
+ var pend=0,appr=0;
+ list.forEach(function(r){
+  if(counts[r.form]!==undefined)counts[r.form]++;
+  if(r.status==="Pending"||r.status==="Recommended"||r.status==="Verified")pend++;
+  if(r.status==="Approved"||r.status==="Exited"||r.status==="Completed")appr++;
+ });
+ var K=function(t,v){return "<div class='kpi'><b>"+v+"</b>"+t+"</div>"};
+ var rows=list.map(function(r,idx){
+  var trail=(r.history||[]).map(function(h){return esc(h.act)+" \u2013 "+esc(h.by)+(h.remark?" ("+esc(h.remark)+")":"")}).join("<br>");
+  var acts="<button class='mini' onclick=\"openReq('"+r.id+"')\">View / Print</button>"+(r.data&&r.data.medFile&&r.data.medFile.data?" <button class='mini' onclick=\"viewReqFile('"+r.id+"','medFile')\" style='color:var(--accent);font-weight:600;'>📎 Med Cert</button>":"");
+  return "<tr><td>"+(idx+1)+"</td><td><b>"+esc(r.id)+"</b></td><td class='sm'>"+dt(r.filed)+"</td><td>"+esc(r.title)+"</td><td><b>"+esc(r.name)+"</b>"+((r.data&&r.data.empid)?"<div class='sm'>ID: "+esc(r.data.empid)+"</div>":"")+"</td><td>"+esc(r.agency)+"<div class='sm'>"+esc(r.dept)+"</div></td><td class='sm'>"+detail(r)+"</td><td><span class='bd' style='border-color:"+(SCOL[r.status]||"var(--line)")+"'>"+esc(r.status)+"</span>"+flag(r)+"</td><td class='sm'>"+trail+"</td><td>"+acts+"</td></tr>";
+ }).join("")||"<tr><td colspan='10' class='sm' style='text-align:center;padding:16px'>Walang matching applications sa napiling filter.</td></tr>";
+ P("<div class='panel'><h3>Compilation of All Applications</h3>"+
+  "<div class='dc-bar'><span>Document Code: <b>"+esc(dc.code||"\u2014")+"</b></span><span>Rev. No.: <b>"+esc(dc.rev||"\u2014")+"</b></span><span>Effectivity Date: <b>"+(dc.eff?fmt("date",dc.eff):"\u2014")+"</b></span>"+(dc.inherited?"<span>(Using App default)</span>":"")+"</div>"+
+  "<div class='comp-filters'>"+
+   "<div><label>Form Type</label><select id='c_form' onchange='COMP.form=this.value;vCompilation()'><option value=''>All Forms</option>"+FK.map(function(k){return "<option value='"+k+"'"+(COMP.form===k?" selected":"")+">"+esc(FORMS[k].title)+"</option>"}).join("")+"</select></div>"+
+   "<div><label>Status</label><select id='c_stat' onchange='COMP.status=this.value;vCompilation()'><option value=''>All Statuses</option>"+STAT.map(function(s){return "<option value='"+s+"'"+(COMP.status===s?" selected":"")+">"+s+"</option>"}).join("")+"</select></div>"+
+   "<div><label>Agency / Employer</label><select id='c_ag' onchange='COMP.agency=this.value;vCompilation()'><option value=''>All Agencies</option>"+AGENCIES.map(function(a){return "<option value='"+esc(a)+"'"+(COMP.agency===a?" selected":"")+">"+esc(a)+"</option>"}).join("")+"</select></div>"+
+   "<div><label>Department</label><select id='c_dept' onchange='COMP.dept=this.value;vCompilation()'><option value=''>All Departments</option>"+DEPTS.map(function(d){return "<option value='"+esc(d)+"'"+(COMP.dept===d?" selected":"")+">"+esc(d)+"</option>"}).join("")+"</select></div>"+
+   "<div><label>Date From</label><input id='c_from' type='date' value='"+esc(COMP.from)+"' onchange='COMP.from=this.value;vCompilation()'></div>"+
+   "<div><label>Date To</label><input id='c_to' type='date' value='"+esc(COMP.to)+"' onchange='COMP.to=this.value;vCompilation()'></div>"+
+   "<div style='grid-column:span 2'><label>Search (Name, Ref No., ID, Reason, Dept)</label><input id='c_q' placeholder='Type keyword...' value='"+esc(COMP.q)+"' oninput='onCompSearch(this)'></div>"+
+  "</div>"+
+  "<div class='comp-actions'>"+
+   "<button class='mini' style='background:var(--accent);color:var(--accent-ink);font-weight:600' onclick='exportCompilationCsv()'>⬇️ Export CSV / Excel</button>"+
+   "<button class='mini' style='font-weight:600' onclick='printCompilation()'>🖨️ Print / Save PDF</button>"+
+   "<button class='mini' onclick='downloadCompilationHtml()'>💾 Download HTML</button>"+
+   "<button class='mini' onclick='resetCompFilters()'>↺ Reset Filters</button>"+
+   "<span class='sm' style='margin-left:auto'><b>"+list.length+"</b> application(s)</span>"+
+  "</div>"+
+  "<div class='kpis' style='margin-top:12px'>"+K("Total Compiled",list.length)+K("Pending / In Process",pend)+K("Approved / Completed",appr)+
+   FK.map(function(k){return K(FORMS[k].label,counts[k])}).join("")+"</div></div>"+
+  "<div class='panel wrap' style='margin-top:14px'><table><thead><tr><th>#</th><th>Ref No.</th><th>Filed</th><th>Form</th><th>Employee</th><th>Agency / Dept</th><th>Details</th><th>Status</th><th>Approval &amp; Gate Trail</th><th>Actions</th></tr></thead><tbody>"+rows+"</tbody></table></div>");
+}
 function vStatus(){var l=scoped().filter(function(r){return!FILT||r.status==FILT});
  P("<div class='panel wrap'><h3>Request status</h3><label>Filter</label><select id='flt' onchange='FILT=this.value;vStatus()'>"+[""].concat(STAT).map(function(s){return"<option value='"+s+"'"+(FILT==s?" selected":"")+">"+(s||"All")+"</option>"}).join("")+"</select><table><tr><th>Ref</th><th>Form</th><th>Employee</th><th>Dept / Agency</th><th>Filed</th><th>Status</th><th>Trail</th><th></th></tr>"+
  (l.map(function(r){return"<tr><td>"+esc(r.id)+"</td><td>"+esc(r.title)+"</td><td>"+esc(r.name)+"</td><td>"+esc(r.dept)+"<div class='sm'>"+esc(r.agency)+"</div></td><td>"+dt(r.filed)+"</td><td><span class='bd'>"+esc(r.status)+"</span>"+flag(r)+"</td><td class='sm'>"+(r.history||[]).map(function(h){return esc(h.act)+" \u2013 "+esc(h.by)+(h.remark?" ("+esc(h.remark)+")":"")}).join("<br>")+"</td><td><button class='mini' onclick=\"openReq('"+r.id+"')\">Print</button>"+(r.data&&r.data.medFile&&r.data.medFile.data?" <button class='mini' onclick=\"viewReqFile('"+r.id+"','medFile')\" style='color:var(--accent);font-weight:600;'>📎 Med Cert</button>":"")+"</td></tr>"}).join("")||"<tr><td colspan='8' class='sm'>No requests.</td></tr>")+"</table></div>")}
@@ -858,18 +1088,93 @@ function myPw(){var a=USERS.filter(function(x){return x.id==ME.user})[0],o=$("p_
  if(!a)return setMsg("Account not found.");if(n.length<6)return setMsg("New password must be at least 6 characters.");if(n!=$("p_new2").value)return setMsg("Passwords do not match.");
  sha(a.salt+o).then(function(h){if(h!=a.hash)throw 0;var salt=Array.from(crypto.getRandomValues(new Uint8Array(8))).map(function(b){return b.toString(16).padStart(2,"0")}).join("");return sha(salt+n).then(function(h2){return DB.collection("accounts").doc(a.id).update({salt:salt,hash:h2})})}).then(function(){log("Changed own password",a.id);vPw();setMsg("Password updated.",true)}).catch(function(){setMsg("Current password is incorrect, or it could not be saved.")})}
 function delUser(i){if(role()!="Administrator")return;if(PEND!==i){PEND=i;vAccounts();return}var u=USERS[i].id;PEND=null;DB.collection("accounts").doc(u).delete().then(function(){log("Deleted account "+u)})}
-function vDoc(){var a=SET.app||{},dis=canDoc()?"":" disabled",
- I=function(p,l,t,v){return"<div><label>"+l+"</label><input type='"+(t||"text")+"' data-s='"+p+"' value='"+esc(v)+"'"+dis+"></div>"};
- var forms=FK.map(function(k){var d=SET.forms[k]||{};return"<tr><td>"+FORMS[k].title+"</td><td><input data-s='forms."+k+"' style='display:none'><input value='"+esc(d.code)+"' onchange=\"fset('"+k+"','code',this.value)\" placeholder='e.g. HRF-UT-001'"+dis+"></td><td><input value='"+esc(d.rev)+"' onchange=\"fset('"+k+"','rev',this.value)\" placeholder='00'"+dis+"></td><td><input type='date' value='"+esc(d.eff)+"' onchange=\"fset('"+k+"','eff',this.value)\""+dis+"></td></tr>"}).join("");
- var rv=(SET.rev.list||[]).map(function(x){return"<tr><td>"+esc(x.ver)+"</td><td>"+fmt("date",x.date)+"</td><td>"+esc(x.desc)+"</td><td>"+esc(x.by)+"</td></tr>"}).join("")||"<tr><td colspan='4' class='sm'>No revisions recorded.</td></tr>";
- P("<div class='panel'><h3>Controlled document: HR Forms application</h3><p class='sm'>Manual coding, approval and revision history for this application as a controlled document and its records (supports FSSC 22000 document and record control). "+(canDoc()?"":"Read-only.")+"</p><div class='row'>"+I("app.title","Application title","text",a.title)+I("app.code","Document code (manual)","text",a.code)+"</div><div class='row'>"+I("app.ver","Version / revision","text",a.ver)+I("app.eff","Effectivity date","date",a.eff)+"</div><div class='row'>"+I("app.prep","Prepared by","text",a.prep)+I("app.rev","Reviewed by","text",a.rev)+"</div><div class='row'>"+I("app.appr","Approved by","text",a.appr)+I("app.owner","Document owner / department","text",a.owner)+"</div></div>"+
- "<div class='panel wrap' style='margin-top:14px'><h3>Form register</h3><p class='sm'>Codes print at the top of each form.</p><table><tr><th>Form</th><th>Document code</th><th>Rev.</th><th>Effectivity</th></tr>"+forms+"</table></div>"+
+function vDoc(){
+ var a=SET.app||{},dis=canDoc()?"":" disabled";
+ var I=function(id,l,t,v,ph){return "<div><label>"+l+"</label><input id='"+id+"' type='"+(t||"text")+"' value='"+esc(v||"")+"' placeholder='"+esc(ph||"")+"'"+dis+"></div>"};
+ var forms=DOC_REG_KEYS.map(function(item){
+  var k=item[0],title=item[1],d=(SET.forms&&SET.forms[k])||{},eff=getFormDC(k);
+  var note=(!d.code&&!d.rev&&!d.eff&&eff.inherited)?"<div class='sm' style='margin-top:3px'>Default: "+esc(eff.code||"\u2014")+" &middot; Rev. "+esc(eff.rev||"\u2014")+" &middot; "+(eff.eff?fmt("date",eff.eff):"\u2014")+"</div>":"";
+  return "<tr><td><b>"+esc(title)+"</b>"+note+"</td>"+
+   "<td><input id='df_code_"+k+"' value='"+esc(d.code||"")+"' placeholder='e.g. HRF-001'"+dis+"></td>"+
+   "<td><input id='df_rev_"+k+"' value='"+esc(d.rev||"")+"' placeholder='e.g. 00'"+dis+"></td>"+
+   "<td><input id='df_eff_"+k+"' type='date' value='"+esc(d.eff||"")+"'"+dis+"></td></tr>";
+ }).join("");
+ var rv=((SET.rev&&SET.rev.list)||[]).map(function(x){return"<tr><td>"+esc(x.ver)+"</td><td>"+fmt("date",x.date)+"</td><td>"+esc(x.desc)+"</td><td>"+esc(x.by)+"</td></tr>"}).join("")||"<tr><td colspan='4' class='sm'>No revisions recorded.</td></tr>";
+ P("<div class='panel'><h3>Controlled Document Registration — HR Forms Application</h3><p class='sm'>I-register dito ang opisyal na <b>Document Code</b>, <b>Revision No.</b>, at <b>Effectivity Date</b>. Automatic itong lalabas sa header ng lahat ng forms, printouts, at Master Compilation Report (maliban kung may sariling override sa Form Register sa ibaba). "+(canDoc()?"":"Read-only.")+"</p>"+
+  "<div class='row'>"+I("da_title","Application title","text",a.title,"May Harvest HR Forms")+I("da_code","Document code *","text",a.code,"e.g. HR-F-001")+"</div>"+
+  "<div class='row'>"+I("da_ver","Version / Revision No. *","text",a.ver,"e.g. 00 / 01")+I("da_eff","Effectivity date *","date",a.eff)+"</div>"+
+  "<div class='row'>"+I("da_prep","Prepared by","text",a.prep)+I("da_rev","Reviewed by","text",a.rev)+"</div>"+
+  "<div class='row'>"+I("da_appr","Approved by","text",a.appr)+I("da_owner","Document owner / department","text",a.owner)+"</div>"+
+  (canDoc()?"<div class='row' style='margin-top:10px'><input id='da_reason' placeholder='Reason / description of change (optional, logged to revision history)'><button class='pri' style='padding:9px 14px;border-radius:8px;border:1px solid var(--accent);cursor:pointer;font-weight:600' onclick='saveAppDoc()'>💾 Save Application Document Control</button></div><div class='msg' id='dc_app_msg'></div>":"")+"</div>"+
+ "<div class='panel wrap' style='margin-top:14px'><h3>Form &amp; Compilation Report Document Register</h3><p class='sm'>Mag-set ng sariling Document Code, Revision No., at Effectivity Date para sa bawat form at sa <b>HR Forms Master Compilation Report</b>. Kapag iniwang blanko, automatic na gagamitin ang Application default sa itaas.</p>"+
+  "<table><tr><th>Form / Report</th><th>Document Code</th><th>Rev. No.</th><th>Effectivity Date</th></tr>"+forms+"</table>"+
+  (canDoc()?"<div class='row' style='margin-top:10px'><input id='df_reason' placeholder='Reason / description of change (optional)'><button class='pri' style='padding:9px 14px;border-radius:8px;border:1px solid var(--accent);cursor:pointer;font-weight:600' onclick='saveFormRegister()'>💾 Save Document Code &amp; Effectivity Register</button></div><div class='msg' id='dc_frm_msg'></div>":"")+"</div>"+
  "<div class='panel wrap' style='margin-top:14px'><h3>Revision history</h3><table><tr><th>Version</th><th>Date</th><th>Description of change</th><th>By</th></tr>"+rv+"</table>"+(canDoc()?"<div class='row'><input id='rv_v' placeholder='Version'><input id='rv_d' type='date'></div><input id='rv_t' placeholder='Description of change' style='margin-top:8px'><div class='row' style='margin-top:8px'><input id='rv_b' placeholder='By'><button class='mini' onclick='addRev()'>Add revision</button></div>":"")+"</div>"+
- "<div class='panel wrap' style='margin-top:14px'><h3>Audit trail (latest 100)</h3><table><tr><th>When</th><th>Who</th><th>Action</th><th>Ref</th></tr>"+(AUD.slice(0,100).map(function(x){return"<tr><td>"+dt(x.ts)+"</td><td>"+esc(x.by)+"</td><td>"+esc(x.act)+"</td><td>"+esc(x.ref)+"</td></tr>"}).join("")||"<tr><td colspan='4' class='sm'>No records.</td></tr>")+"</table></div>")}
-function fset(k,f,v){if(!canDoc())return;SET.forms[k]=SET.forms[k]||{};SET.forms[k][f]=v;saveSet("forms")}
+
+ "<div class='panel wrap' style='margin-top:14px'><h3>Audit trail (latest 100)</h3><table><tr><th>When</th><th>Who</th><th>Action</th><th>Ref</th></tr>"+(AUD.slice(0,100).map(function(x){return"<tr><td>"+dt(x.ts)+"</td><td>"+esc(x.by)+"</td><td>"+esc(x.act)+"</td><td>"+esc(x.ref)+"</td></tr>"}).join("")||"<tr><td colspan='4' class='sm'>No records.</td></tr>")+"</table></div>");
+}
+function saveAppDoc(){
+ if(!canDoc())return;
+ SET.app=Object.assign({},SET.app||{},{
+  title:($("da_title").value||"").trim(),
+  code:($("da_code").value||"").trim(),
+  ver:($("da_ver").value||"").trim(),
+  eff:($("da_eff").value||"").trim(),
+  prep:($("da_prep").value||"").trim(),
+  rev:($("da_rev").value||"").trim(),
+  appr:($("da_appr").value||"").trim(),
+  owner:($("da_owner").value||"").trim()
+ });
+ var reason=($("da_reason")&&$("da_reason").value.trim())||"";
+ saveSet("app",false).then(function(){
+  if(reason){
+   SET.rev=SET.rev||{list:[]};
+   SET.rev.list=(SET.rev.list||[]).concat([{ver:SET.app.ver||SET.app.code||"Update",date:SET.app.eff||new Date().toISOString().slice(0,10),desc:reason,by:ME?ME.name:"Administrator"}]);
+   saveSet("rev",true);
+  }
+  renderHdrDc();
+  var m=$("dc_app_msg");
+  if(m){m.style.color="var(--accent)";m.textContent="✓ Saved & synced to Cloud: "+(SET.app.code||"No Code")+" · Rev. "+(SET.app.ver||"—")+" · Effectivity: "+(SET.app.eff?fmt("date",SET.app.eff):"—");}
+ });
+}
+function saveFormRegister(){
+ if(!canDoc())return;
+ SET.forms=SET.forms||{};
+ var changes=[];
+ DOC_REG_KEYS.forEach(function(item){
+  var k=item[0],title=item[1],prev=SET.forms[k]||{};
+  var code=($("df_code_"+k).value||"").trim();
+  var rev=($("df_rev_"+k).value||"").trim();
+  var eff=($("df_eff_"+k).value||"").trim();
+  if((prev.code||"")!==code||(prev.rev||"")!==rev||(prev.eff||"")!==eff){
+   changes.push(title+" → "+(code||"—")+" Rev."+(rev||"—")+" Eff."+(eff||"—"));
+  }
+  SET.forms[k]={code:code,rev:rev,eff:eff,_updatedAt:new Date().toISOString()};
+ });
+ var reason=($("df_reason")&&$("df_reason").value.trim())||"";
+ saveSet("forms",false).then(function(){
+  if(changes.length||reason){
+   SET.rev=SET.rev||{list:[]};
+   SET.rev.list=(SET.rev.list||[]).concat([{ver:"Form Reg",date:new Date().toISOString().slice(0,10),desc:(reason?reason+": ":"")+(changes.join("; ")||"Updated register"),by:ME?ME.name:"Administrator"}]);
+   saveSet("rev",true);
+  }
+  draw();
+  var m=$("dc_frm_msg");
+  if(m){m.style.color="var(--accent)";m.textContent="✓ Document Code & Effectivity Register saved and synced to Cloud!";}
+ });
+}
+
+
+
+
+
+
+
+
+function fset(k,f,v){if(!canDoc())return;SET.forms=SET.forms||{};SET.forms[k]=SET.forms[k]||{};SET.forms[k][f]=v;SET.forms[k]._updatedAt=new Date().toISOString();saveSet("forms")}
 function addRev(){if(!canDoc()||!$("rv_v").value.trim())return;SET.rev.list=(SET.rev.list||[]).concat([{ver:$("rv_v").value.trim(),date:$("rv_d").value,desc:$("rv_t").value.trim(),by:$("rv_b").value.trim()}]);saveSet("rev");draw()}
-window.addEventListener("beforeprint",function(){window._t=document.title;var d=SET.forms[cur]||{};document.title=(d.code?d.code+" ":"")+(FORMS[cur]?FORMS[cur].title:"")});
-window.addEventListener("afterprint",function(){if(window._t)document.title=window._t});
+window.addEventListener("beforeprint",function(){window._t=document.title;var isC=document.body.classList.contains("print-comp");var d=getFormDC(isC?"compilation":cur);document.title=(d.code?d.code+" ":"")+(isC?"HR Forms Compilation Report":(FORMS[cur]?FORMS[cur].title:""))});
+window.addEventListener("afterprint",function(){document.body.classList.remove("print-comp");if(window._t)document.title=window._t});
 data={agency:AGENCIES[0]};draw();initDb();
 </script>
 </body>
