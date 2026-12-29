@@ -11,7 +11,18 @@ box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:en
 html{scroll-padding-top:env(safe-area-inset-top,0px)}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-header{padding:18px 16px 6px;max-width:1100px;margin:auto}
+header{padding:18px 16px 8px;max-width:1100px;margin:auto;display:flex;justify-content:space-between;align-items:flex-start;gap:14px;flex-wrap:wrap}
+.docbox{background:linear-gradient(120deg,#124d35,#218052);color:#fff;border:1.5px solid #124d35;border-radius:8px;padding:6px 12px;box-shadow:0 2px 6px rgba(0,0,0,.14);flex:none;cursor:pointer;transition:transform .15s ease,filter .15s ease}
+.docbox:hover{filter:brightness(1.06)}
+.doc-table{border-collapse:collapse;font-size:11px;color:#fff}
+.doc-table td{padding:2px 5px;border:none!important;background:transparent!important;color:#fff!important;white-space:nowrap}
+.doc-table .dt-lbl{opacity:.9;text-align:right;font-size:10.5px}
+.doc-table .dt-val{text-align:left;font-size:11.5px;font-weight:700}
+.dc-preview-wrap{background:linear-gradient(120deg,#124d35,#218052);color:#fff;border-radius:10px;padding:14px 16px;display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;margin-top:12px}
+.dc-preview-wrap .docbox{background:rgba(255,255,255,.14);border-color:rgba(255,255,255,.85);cursor:default}
+.dc-live-pill{display:inline-block;padding:3px 9px;border-radius:999px;background:#e1f4e8;color:#17633d;font-size:11px;font-weight:700;letter-spacing:.3px}
+.dc-lock-pill{display:inline-block;padding:3px 9px;border-radius:999px;background:#fff4e5;color:#8a4b00;border:1px solid #f0c07a;font-size:11px;font-weight:700}
+.dc-lock-box{border:1.5px solid #f0c07a;background:var(--card);border-radius:12px;padding:18px;margin-top:14px}
 h1{font-size:20px;margin:0}header p{margin:2px 0 0;color:var(--mute)}
 .tabs{display:flex;gap:6px;flex-wrap:wrap;max-width:1100px;margin:12px auto 0;padding:0 16px}
 .tabs button{border:1px solid var(--line);background:var(--card);color:var(--ink);padding:9px 14px;border-radius:8px;cursor:pointer;font:inherit}
@@ -82,7 +93,7 @@ textarea{min-height:70px;resize:vertical}
 <script src="cloud-sync.js"></script>
 </head>
 <body>
-<header><h1 id="apptitle">HR Forms</h1><button id="ttlEdit" class="mini hide" onclick="editTitle()" style="margin-top:6px">Edit title</button><p id="who">Fill in a form, print it, or submit it for approval.</p><div id="hdrDc" class="sm" style="margin-top:3px"></div></header>
+<header><div style="flex:1;min-width:240px"><h1 id="apptitle">HR Forms</h1><button id="ttlEdit" class="mini hide" onclick="editTitle()" style="margin-top:6px">Edit title</button><p id="who">Fill in a form, print it, or submit it for approval.</p></div><div class="docbox" id="headerDocBox" onclick="go('doc')" title="Click to open Document Control"><table class="doc-table"><tr><td class="dt-lbl">Document Code:</td><td class="dt-val" id="hdrDocCode">—</td></tr><tr><td class="dt-lbl">Revision #:</td><td class="dt-val" id="hdrRevNo">—</td></tr><tr><td class="dt-lbl">Effectivity Date:</td><td class="dt-val" id="hdrEffDate">—</td></tr></table></div></header>
 <div class="tabs" id="tabs"></div>
 <main class="hide">
   <div class="panel ctl"><div id="common"></div><div id="specific"></div>
@@ -468,7 +479,9 @@ function sub(c,fn){DB.collection(c).onSnapshot(function(s){fn(s.docs.map(functio
 function log(act,ref){if(!DB)return;var id=Date.now()+"-"+Math.random().toString(36).slice(2,6);DB.collection("audit").doc(id).set({ts:new Date().toISOString(),by:ME?ME.name+" ("+ME.role+")":EDITOR?"Administrator":"Applicant",act:act,ref:ref||""}).catch(function(){})}
 function editTitle(){if(role()!="Administrator")return;var t=(SET.app&&SET.app.title)||$("apptitle").textContent;$("apptitle").innerHTML="<input id='ttl_in' value='"+esc(t)+"' style='font-size:18px;max-width:420px'> <button class='mini' onclick='saveTitle()'>Save</button> <button class='mini' onclick='draw()'>Cancel</button>";$("ttl_in").focus()}
 function saveTitle(){var v=$("ttl_in").value.trim();if(!v||role()!="Administrator")return;SET.app=SET.app||{};SET.app.title=v;saveSet("app");draw()}
-function canDoc(){return role()=="Administrator"||role()=="Document Control"}
+var DOC_UNLOCKED=false;
+try{DOC_UNLOCKED=sessionStorage.getItem("hr_doc_unlocked")==="1";}catch(e){}
+function canDoc(){return role()=="Administrator"||role()=="Document Control"||DOC_UNLOCKED}
 var COMP={form:"",status:"",agency:"",dept:"",from:"",to:"",q:""};
 var DOC_REG_KEYS=FK.map(function(k){return [k,FORMS[k].title]}).concat([["compilation","HR Forms Master Compilation Report"]]);
 function getFormDC(k){
@@ -481,13 +494,11 @@ function getFormDC(k){
  return {code:code,rev:rev,eff:eff,inherited:!hasOwn&&!!(code||rev||eff)};
 }
 function renderHdrDc(){
- var el=$("hdrDc");if(!el)return;
- var a=SET.app||{};
- if(a.code||a.ver||a.eff){
-  el.innerHTML="Doc. Code: <b>"+esc(a.code||"\u2014")+"</b> &middot; Rev. No.: <b>"+esc(a.ver||"\u2014")+"</b> &middot; Effectivity: <b>"+(a.eff?fmt("date",a.eff):"\u2014")+"</b>";
- }else{
-  el.innerHTML="";
- }
+ var ctxKey=FORMS[cur]?cur:(cur==="compilation"?"compilation":"app");
+ var d=(ctxKey==="app")?{code:(SET.app&&SET.app.code)||"",rev:(SET.app&&SET.app.ver)||"",eff:(SET.app&&SET.app.eff)||""}:getFormDC(ctxKey);
+ if($("hdrDocCode"))$("hdrDocCode").textContent=d.code||"—";
+ if($("hdrRevNo"))$("hdrRevNo").textContent=d.rev||"—";
+ if($("hdrEffDate"))$("hdrEffDate").textContent=d.eff?fmt("date",d.eff):"—";
 }
 function saveSet(k,silent){
  if(!DB||!canDoc())return Promise.resolve();
@@ -672,9 +683,10 @@ function tabsHtml(){
   // Employees (Logged out) and full access staff
   t = [["home", "Home"]].concat(FK.map(function(k){ return [k, FORMS[k].label]; }));
   
-  [["approvals","Approvals"],["gate","Guard Gate"],["dashboard","Dashboard"],["status","Status"],["compilation","Compilation"],["accounts","Accounts"],["doc","Document Control"]].forEach(function(x){
+  [["approvals","Approvals"],["gate","Guard Gate"],["dashboard","Dashboard"],["status","Status"],["compilation","Compilation"],["accounts","Accounts"]].forEach(function(x){
     if (can(x[0])) t.push(x);
   });
+  t.push(["doc","📋 Document Control"]);
   
   if (ME) t.push(["pw", "Change Password"]);
   return t.map(function(x){return"<button class='"+(x[0]==cur?"on":"")+"' onclick=\"go('"+x[0]+"')\">"+x[1]+"</button>"}).join("")+
@@ -705,7 +717,7 @@ function go(k){
 function draw(){
  var s=SET.app||{},ttl=s.title||"HR Forms \u2014 Agency Employees";$("apptitle").textContent=ttl;document.title=ttl;$("ttlEdit").className="mini"+(role()=="Administrator"?"":" hide");
  $("who").textContent=role()?"Signed in as "+(ME?ME.name+" \u2014 "+ME.role+(ME.scope?" ("+ME.scope+")":""):"Administrator"):"Fill in a form, print it, or submit it for approval.";
- if(["approvals","gate","dashboard","status","compilation","accounts","doc"].indexOf(cur)>=0&&!can(cur))cur="login";renderHdrDc();
+ if(["approvals","gate","dashboard","status","compilation","accounts"].indexOf(cur)>=0&&!can(cur))cur="login";renderHdrDc();
  $("tabs").innerHTML=tabsHtml();
  var isF=!!FORMS[cur];$("admin").className=isF?"hide":"";document.querySelector("main").className=isF?"":"hide";
  if(isF){if(!$("f_msg").dataset.b||document.activeElement.tagName=="BODY"||true){var a=document.activeElement;if(!(a&&a.dataset&&a.dataset.k)){buildForm()}else renderSheet()}return}
@@ -1088,30 +1100,138 @@ function myPw(){var a=USERS.filter(function(x){return x.id==ME.user})[0],o=$("p_
  if(!a)return setMsg("Account not found.");if(n.length<6)return setMsg("New password must be at least 6 characters.");if(n!=$("p_new2").value)return setMsg("Passwords do not match.");
  sha(a.salt+o).then(function(h){if(h!=a.hash)throw 0;var salt=Array.from(crypto.getRandomValues(new Uint8Array(8))).map(function(b){return b.toString(16).padStart(2,"0")}).join("");return sha(salt+n).then(function(h2){return DB.collection("accounts").doc(a.id).update({salt:salt,hash:h2})})}).then(function(){log("Changed own password",a.id);vPw();setMsg("Password updated.",true)}).catch(function(){setMsg("Current password is incorrect, or it could not be saved.")})}
 function delUser(i){if(role()!="Administrator")return;if(PEND!==i){PEND=i;vAccounts();return}var u=USERS[i].id;PEND=null;DB.collection("accounts").doc(u).delete().then(function(){log("Deleted account "+u)})}
+function toggleDcPwVis(){
+ var p=$("dc_pw_in"),b=$("dc_pw_tog");
+ if(!p)return;
+ if(p.type==="password"){p.type="text";if(b)b.textContent="🙈 Hide";}
+ else{p.type="password";if(b)b.textContent="👁️ Show";}
+}
+async function unlockDocSheet(){
+ var inp=$("dc_pw_in"),msg=$("dc_lock_msg");
+ var p=(inp?inp.value:"");
+ if(!p){if(msg){msg.style.color="#c62828";msg.textContent="Pakilagay ang Document Control password.";}if(inp)inp.focus();return;}
+ var ok=false;
+ var app=SET.app||{};
+ if(app.docPassHash&&app.docPassSalt){
+  var ch=await sha(app.docPassSalt+p);
+  if(ch===app.docPassHash)ok=true;
+ }
+ if(!ok){
+  var dcAcc=USERS.filter(function(x){return x.id==="doccontrol"})[0];
+  var admAcc=USERS.filter(function(x){return x.id==="admin"})[0];
+  if(dcAcc){var h1=await sha(dcAcc.salt+p);if(h1===dcAcc.hash)ok=true;}
+  if(!ok&&admAcc){var h2=await sha(admAcc.salt+p);if(h2===admAcc.hash)ok=true;}
+ }
+ if(!ok){
+  if(p===DEFAULT_HR_PASSWORDS.doccontrol||p===LEGACY_HR_PASSWORDS.doccontrol||p===DEFAULT_HR_PASSWORDS.admin||p===LEGACY_HR_PASSWORDS.admin)ok=true;
+ }
+ if(!ok){
+  if(msg){msg.style.color="#c62828";msg.textContent="Maling password. Pakisubukang muli (Document Control o Admin password).";}
+  if(inp){inp.select();inp.focus();}
+  return;
+ }
+ DOC_UNLOCKED=true;
+ try{sessionStorage.setItem("hr_doc_unlocked","1");}catch(e){}
+ log("Unlocked Document Control sheet","doccontrol");
+ vDoc();
+}
+function lockDocSheet(){
+ DOC_UNLOCKED=false;
+ try{sessionStorage.removeItem("hr_doc_unlocked");}catch(e){}
+ log("Locked Document Control sheet","doccontrol");
+ vDoc();
+}
+async function changeDocSheetPw(){
+ if(!canDoc())return;
+ var n=($("dc_new_pw")?$("dc_new_pw").value:"");
+ var n2=($("dc_new_pw2")?$("dc_new_pw2").value:"");
+ var m=$("dc_pwchg_msg");
+ if(n.length<6){if(m){m.style.color="#c62828";m.textContent="Password must be at least 6 characters.";}return;}
+ if(n!==n2){if(m){m.style.color="#c62828";m.textContent="Passwords do not match.";}return;}
+ var salt=Array.from(crypto.getRandomValues(new Uint8Array(8))).map(function(b){return b.toString(16).padStart(2,"0")}).join("");
+ var hash=await sha(salt+n);
+ SET.app=Object.assign({},SET.app||{},{docPassSalt:salt,docPassHash:hash});
+ saveSet("app",false).then(function(){
+  if($("dc_new_pw"))$("dc_new_pw").value="";
+  if($("dc_new_pw2"))$("dc_new_pw2").value="";
+  if(m){m.style.color="var(--accent)";m.textContent="✓ Document Control sheet password updated & synced to Cloud!";}
+ });
+}
 function vDoc(){
- var a=SET.app||{},dis=canDoc()?"":" disabled";
+ var a=SET.app||{},unlocked=canDoc(),roleUnlocked=(role()=="Administrator"||role()=="Document Control"),dis=unlocked?"":" disabled";
+ var previewHtml="<div class='panel'>"+
+  "<div style='display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap'>"+
+   "<h3 style='margin:0;font-size:18px'>Document Control</h3>"+
+   "<div style='display:flex;gap:8px;align-items:center;flex-wrap:wrap'>"+
+    "<span class='dc-live-pill'>LIVE IN HEADER &amp; PRINTED REPORTS</span>"+
+    (unlocked?"<span class='dc-live-pill'>🔓 UNLOCKED</span>":"<span class='dc-lock-pill'>🔒 PASSWORD PROTECTED</span>")+
+   "</div>"+
+  "</div>"+
+  "<p class='sm' style='margin-top:8px'>Pamahalaan ang <b>Document Code</b>, <b>Revision #</b>, at <b>Effectivity Date</b> na naka-display sa header, lahat ng printable HR forms, at <b>Master Compilation Report</b>. Naka-protect ito ng password para Document Control / Admin lamang ang makapagbago.</p>"+
+  "<div class='dc-preview-wrap'>"+
+   "<div style='flex:1;min-width:220px'>"+
+    "<div style='font-size:13px;font-weight:700;letter-spacing:.3px'>Header Attachment Preview</div>"+
+    "<div style='font-size:11.5px;opacity:.92'>Currently active in header, all HR forms &amp; Master Compilation Report</div>"+
+    (a.owner||a.appr?"<div style='font-size:11.5px;margin-top:6px;opacity:.92'>"+(a.owner?"Owner: <b>"+esc(a.owner)+"</b>":"")+(a.owner&&a.appr?" &middot; ":"")+(a.appr?"Approved by: <b>"+esc(a.appr)+"</b>":"")+"</div>":"")+
+   "</div>"+
+   "<div class='docbox'><table class='doc-table'>"+
+    "<tr><td class='dt-lbl'>Document Code:</td><td class='dt-val'>"+esc(a.code||"—")+"</td></tr>"+
+    "<tr><td class='dt-lbl'>Revision #:</td><td class='dt-val'>"+esc(a.ver||"—")+"</td></tr>"+
+    "<tr><td class='dt-lbl'>Effectivity Date:</td><td class='dt-val'>"+(a.eff?fmt("date",a.eff):"—")+"</td></tr>"+
+   "</table></div>"+
+  "</div>"+
+ "</div>";
+ var rv=((SET.rev&&SET.rev.list)||[]).map(function(x){return"<tr><td>"+esc(x.ver)+"</td><td>"+fmt("date",x.date)+"</td><td>"+esc(x.desc)+"</td><td>"+esc(x.by)+"</td></tr>"}).join("")||"<tr><td colspan='4' class='sm'>No revisions recorded.</td></tr>";
+ if(!unlocked){
+  var roForms=DOC_REG_KEYS.map(function(item){
+   var k=item[0],title=item[1],eff=getFormDC(k);
+   return "<tr><td><b>"+esc(title)+"</b></td><td><b>"+esc(eff.code||"—")+"</b></td><td>"+esc(eff.rev||"—")+"</td><td>"+(eff.eff?fmt("date",eff.eff):"—")+"</td></tr>";
+  }).join("");
+  P(previewHtml+
+   "<div class='dc-lock-box'>"+
+    "<h3 style='margin:0 0 6px'>🔒 Enter Password to Edit Document Control Sheet</h3>"+
+    "<p class='sm' style='margin:0 0 10px'>Read-only sa ibaba ang kasalukuyang Document Codes. I-type ang <b>Document Control password</b> (o Admin password) para mag-edit ng Document Code, Revision #, Effectivity Date, at Revision History.</p>"+
+    "<div style='display:flex;gap:8px;flex-wrap:wrap;align-items:center;max-width:520px'>"+
+     "<div style='flex:1;min-width:200px;position:relative'><input id='dc_pw_in' type='password' autocomplete='current-password' placeholder='Enter Document Control password...' onkeydown='if(event.key===\"Enter\")unlockDocSheet()'></div>"+
+     "<button type='button' id='dc_pw_tog' class='mini' onclick='toggleDcPwVis()'>👁️ Show</button>"+
+     "<button type='button' class='pri' style='padding:8px 16px;border-radius:8px;border:1px solid var(--accent);cursor:pointer;font-weight:600' onclick='unlockDocSheet()'>🔓 Unlock Sheet</button>"+
+    "</div>"+
+    "<div class='msg' id='dc_lock_msg'></div>"+
+   "</div>"+
+   "<div class='panel wrap' style='margin-top:14px'><h3>Active Document Register (Read-Only)</h3><table><tr><th>Form / Report</th><th>Document Code</th><th>Rev. No.</th><th>Effectivity Date</th></tr>"+roForms+"</table></div>"+
+   "<div class='panel wrap' style='margin-top:14px'><h3>Revision history (Read-Only)</h3><table><tr><th>Version</th><th>Date</th><th>Description of change</th><th>By</th></tr>"+rv+"</table></div>");
+  return;
+ }
  var I=function(id,l,t,v,ph){return "<div><label>"+l+"</label><input id='"+id+"' type='"+(t||"text")+"' value='"+esc(v||"")+"' placeholder='"+esc(ph||"")+"'"+dis+"></div>"};
  var forms=DOC_REG_KEYS.map(function(item){
   var k=item[0],title=item[1],d=(SET.forms&&SET.forms[k])||{},eff=getFormDC(k);
-  var note=(!d.code&&!d.rev&&!d.eff&&eff.inherited)?"<div class='sm' style='margin-top:3px'>Default: "+esc(eff.code||"\u2014")+" &middot; Rev. "+esc(eff.rev||"\u2014")+" &middot; "+(eff.eff?fmt("date",eff.eff):"\u2014")+"</div>":"";
+  var note=(!d.code&&!d.rev&&!d.eff&&eff.inherited)?"<div class='sm' style='margin-top:3px'>Default: "+esc(eff.code||"—")+" &middot; Rev. "+esc(eff.rev||"—")+" &middot; "+(eff.eff?fmt("date",eff.eff):"—")+"</div>":"";
   return "<tr><td><b>"+esc(title)+"</b>"+note+"</td>"+
    "<td><input id='df_code_"+k+"' value='"+esc(d.code||"")+"' placeholder='e.g. HRF-001'"+dis+"></td>"+
    "<td><input id='df_rev_"+k+"' value='"+esc(d.rev||"")+"' placeholder='e.g. 00'"+dis+"></td>"+
    "<td><input id='df_eff_"+k+"' type='date' value='"+esc(d.eff||"")+"'"+dis+"></td></tr>";
  }).join("");
- var rv=((SET.rev&&SET.rev.list)||[]).map(function(x){return"<tr><td>"+esc(x.ver)+"</td><td>"+fmt("date",x.date)+"</td><td>"+esc(x.desc)+"</td><td>"+esc(x.by)+"</td></tr>"}).join("")||"<tr><td colspan='4' class='sm'>No revisions recorded.</td></tr>";
- P("<div class='panel'><h3>Controlled Document Registration — HR Forms Application</h3><p class='sm'>I-register dito ang opisyal na <b>Document Code</b>, <b>Revision No.</b>, at <b>Effectivity Date</b>. Automatic itong lalabas sa header ng lahat ng forms, printouts, at Master Compilation Report (maliban kung may sariling override sa Form Register sa ibaba). "+(canDoc()?"":"Read-only.")+"</p>"+
-  "<div class='row'>"+I("da_title","Application title","text",a.title,"May Harvest HR Forms")+I("da_code","Document code *","text",a.code,"e.g. HR-F-001")+"</div>"+
-  "<div class='row'>"+I("da_ver","Version / Revision No. *","text",a.ver,"e.g. 00 / 01")+I("da_eff","Effectivity date *","date",a.eff)+"</div>"+
-  "<div class='row'>"+I("da_prep","Prepared by","text",a.prep)+I("da_rev","Reviewed by","text",a.rev)+"</div>"+
-  "<div class='row'>"+I("da_appr","Approved by","text",a.appr)+I("da_owner","Document owner / department","text",a.owner)+"</div>"+
-  (canDoc()?"<div class='row' style='margin-top:10px'><input id='da_reason' placeholder='Reason / description of change (optional, logged to revision history)'><button class='pri' style='padding:9px 14px;border-radius:8px;border:1px solid var(--accent);cursor:pointer;font-weight:600' onclick='saveAppDoc()'>💾 Save Application Document Control</button></div><div class='msg' id='dc_app_msg'></div>":"")+"</div>"+
- "<div class='panel wrap' style='margin-top:14px'><h3>Form &amp; Compilation Report Document Register</h3><p class='sm'>Mag-set ng sariling Document Code, Revision No., at Effectivity Date para sa bawat form at sa <b>HR Forms Master Compilation Report</b>. Kapag iniwang blanko, automatic na gagamitin ang Application default sa itaas.</p>"+
-  "<table><tr><th>Form / Report</th><th>Document Code</th><th>Rev. No.</th><th>Effectivity Date</th></tr>"+forms+"</table>"+
-  (canDoc()?"<div class='row' style='margin-top:10px'><input id='df_reason' placeholder='Reason / description of change (optional)'><button class='pri' style='padding:9px 14px;border-radius:8px;border:1px solid var(--accent);cursor:pointer;font-weight:600' onclick='saveFormRegister()'>💾 Save Document Code &amp; Effectivity Register</button></div><div class='msg' id='dc_frm_msg'></div>":"")+"</div>"+
- "<div class='panel wrap' style='margin-top:14px'><h3>Revision history</h3><table><tr><th>Version</th><th>Date</th><th>Description of change</th><th>By</th></tr>"+rv+"</table>"+(canDoc()?"<div class='row'><input id='rv_v' placeholder='Version'><input id='rv_d' type='date'></div><input id='rv_t' placeholder='Description of change' style='margin-top:8px'><div class='row' style='margin-top:8px'><input id='rv_b' placeholder='By'><button class='mini' onclick='addRev()'>Add revision</button></div>":"")+"</div>"+
-
- "<div class='panel wrap' style='margin-top:14px'><h3>Audit trail (latest 100)</h3><table><tr><th>When</th><th>Who</th><th>Action</th><th>Ref</th></tr>"+(AUD.slice(0,100).map(function(x){return"<tr><td>"+dt(x.ts)+"</td><td>"+esc(x.by)+"</td><td>"+esc(x.act)+"</td><td>"+esc(x.ref)+"</td></tr>"}).join("")||"<tr><td colspan='4' class='sm'>No records.</td></tr>")+"</table></div>");
+ var lockControls="<div class='panel' style='margin-top:14px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap'>"+
+  "<div class='sm'><b>🔓 Editing Unlocked</b> — "+ (roleUnlocked?"Signed in with "+esc(role())+" role access.":"Unlocked via Document Control sheet password for this session.") +"</div>"+
+  "<div style='display:flex;gap:8px;flex-wrap:wrap'>"+
+   (DOC_UNLOCKED?"<button type='button' class='mini' onclick='lockDocSheet()' style='color:#c62828;border-color:#c62828'>🔒 Lock Sheet</button>":"")+
+  "</div>"+
+  "<details style='width:100%;margin-top:6px'><summary class='sm' style='cursor:pointer;font-weight:600;color:var(--accent)'>🔑 Set / Change Document Control Sheet Password</summary>"+
+   "<div class='row' style='margin-top:8px'><div><label>New DC Sheet Password (min. 6 chars)</label><input id='dc_new_pw' type='password' autocomplete='new-password'></div><div><label>Confirm Password</label><input id='dc_new_pw2' type='password' autocomplete='new-password'></div></div>"+
+   "<div style='margin-top:8px'><button type='button' class='mini' onclick='changeDocSheetPw()'>Save Sheet Password</button> <span class='msg' id='dc_pwchg_msg' style='margin-left:8px'></span></div>"+
+  "</details></div>";
+ P(previewHtml+lockControls+
+  "<div class='panel' style='margin-top:14px'><h3>Controlled Document Registration — HR Forms Application</h3><p class='sm'>I-register dito ang opisyal na <b>Document Code</b>, <b>Revision No.</b>, at <b>Effectivity Date</b>. Automatic itong lalabas sa header ng lahat ng forms, printouts, at Master Compilation Report (maliban kung may sariling override sa Form Register sa ibaba).</p>"+
+   "<div class='row'>"+I("da_title","Application title","text",a.title,"May Harvest HR Forms")+I("da_code","Document code *","text",a.code,"e.g. HR-F-001")+"</div>"+
+   "<div class='row'>"+I("da_ver","Version / Revision No. *","text",a.ver,"e.g. 00 / 01")+I("da_eff","Effectivity date *","date",a.eff)+"</div>"+
+   "<div class='row'>"+I("da_prep","Prepared by","text",a.prep)+I("da_rev","Reviewed by","text",a.rev)+"</div>"+
+   "<div class='row'>"+I("da_appr","Approved by","text",a.appr)+I("da_owner","Document owner / department","text",a.owner)+"</div>"+
+   "<div class='row' style='margin-top:10px'><input id='da_reason' placeholder='Reason / description of change (optional, logged to revision history)'><button class='pri' style='padding:9px 14px;border-radius:8px;border:1px solid var(--accent);cursor:pointer;font-weight:600' onclick='saveAppDoc()'>💾 Save Application Document Control</button></div><div class='msg' id='dc_app_msg'></div></div>"+
+  "<div class='panel wrap' style='margin-top:14px'><h3>Form &amp; Compilation Report Document Register</h3><p class='sm'>Mag-set ng sariling Document Code, Revision No., at Effectivity Date para sa bawat form at sa <b>HR Forms Master Compilation Report</b>. Kapag iniwang blanko, automatic na gagamitin ang Application default sa itaas.</p>"+
+   "<table><tr><th>Form / Report</th><th>Document Code</th><th>Rev. No.</th><th>Effectivity Date</th></tr>"+forms+"</table>"+
+   "<div class='row' style='margin-top:10px'><input id='df_reason' placeholder='Reason / description of change (optional)'><button class='pri' style='padding:9px 14px;border-radius:8px;border:1px solid var(--accent);cursor:pointer;font-weight:600' onclick='saveFormRegister()'>💾 Save Document Code &amp; Effectivity Register</button></div><div class='msg' id='dc_frm_msg'></div></div>"+
+  "<div class='panel wrap' style='margin-top:14px'><h3>Revision history</h3><table><tr><th>Version</th><th>Date</th><th>Description of change</th><th>By</th></tr>"+rv+"</table><div class='row'><input id='rv_v' placeholder='Version'><input id='rv_d' type='date'></div><input id='rv_t' placeholder='Description of change' style='margin-top:8px'><div class='row' style='margin-top:8px'><input id='rv_b' placeholder='By'><button class='mini' onclick='addRev()'>Add revision</button></div></div>"+
+  "<div class='panel wrap' style='margin-top:14px'><h3>Audit trail (latest 100)</h3><table><tr><th>When</th><th>Who</th><th>Action</th><th>Ref</th></tr>"+(AUD.slice(0,100).map(function(x){return"<tr><td>"+dt(x.ts)+"</td><td>"+esc(x.by)+"</td><td>"+esc(x.act)+"</td><td>"+esc(x.ref)+"</td></tr>"}).join("")||"<tr><td colspan='4' class='sm'>No records.</td></tr>")+"</table></div>");
 }
 function saveAppDoc(){
  if(!canDoc())return;
