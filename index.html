@@ -504,6 +504,10 @@ var DOC_UNLOCKED=false;
 try{DOC_UNLOCKED=sessionStorage.getItem("hr_doc_unlocked")==="1";}catch(e){}
 function canDoc(){return role()=="Administrator"||role()=="Document Control"||DOC_UNLOCKED}
 var COMP={form:"",status:"",agency:"",dept:"",from:"",to:"",q:""};
+var COMP_RESET_SALT="mhc_comp_rst_91f2";
+var COMP_RESET_HASH="472dbadc5309f678bd74070dac7dcf311b547aa980449b760c9205bbb04c8a5d";
+var COMP_RESET_OPEN=false;
+var COMP_NOTICE="";
 var DOC_REG_KEYS=FK.map(function(k){return [k,FORMS[k].title]}).concat([["compilation","HR Forms Master Compilation Report"]]);
 function getFormDC(k){
  var own=(SET.forms&&SET.forms[k])||{};
@@ -764,7 +768,7 @@ function draw(){
  $("tabs").innerHTML=tabsHtml();
  var isF=!!FORMS[cur];$("admin").className=isF?"hide":"";document.querySelector("main").className=isF?"":"hide";
  if(isF){if(!$("f_msg").dataset.b||document.activeElement.tagName=="BODY"||true){var a=document.activeElement;if(!(a&&a.dataset&&a.dataset.k)){buildForm()}else renderSheet()}return}
- if((cur==="login"||cur==="register")&&document.activeElement&&$("admin")&&$("admin").contains(document.activeElement)&&/^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName))return;
+ if((cur==="login"||cur==="register"||(cur==="compilation"&&COMP_RESET_OPEN))&&document.activeElement&&$("admin")&&$("admin").contains(document.activeElement)&&/^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName))return;
  ({home:vHome,login:vLogin,register:vRegister,approvals:vApprovals,gate:vGate,pw:vPw,dashboard:vDashboard,status:vStatus,compilation:vCompilation,accounts:vAccounts,doc:vDoc})[cur]()}
 document.addEventListener("input",function(e){var k=e.target.dataset&&e.target.dataset.k;if(k){data[k]=e.target.value;renderSheet()}});
 document.addEventListener("change",function(e){var t=e.target,k=t.dataset&&t.dataset.k;if(k){data[k]=t.value;if(k=="ltype")buildForm();else renderSheet()}
@@ -1251,6 +1255,53 @@ function downloadCompilationHtml(){
   body+"</body></html>";
  saveBlobFile(compFilename(".html"),html,"text/html;charset=utf-8");
 }
+function openCompReset(){
+ COMP_RESET_OPEN=true;
+ COMP_NOTICE="";
+ vCompilation();
+ var inp=$("comp_rst_pw");
+ if(inp)inp.focus();
+}
+function closeCompReset(){
+ COMP_RESET_OPEN=false;
+ vCompilation();
+}
+async function confirmCompReset(){
+ var inp=$("comp_rst_pw"),msg=$("comp_rst_msg"),btn=$("comp_rst_btn");
+ var p=inp?inp.value:"";
+ if(!p){
+  if(msg){msg.style.color="#c62828";msg.textContent="Pakilagay ang password.";}
+  if(inp)inp.focus();
+  return;
+ }
+ var h=await sha(COMP_RESET_SALT+p);
+ if(h!==COMP_RESET_HASH){
+  if(inp){inp.value="";inp.focus();}
+  if(msg){msg.style.color="#c62828";msg.textContent="Maling password.";}
+  return;
+ }
+ if(inp)inp.value="";
+ if(btn){btn.disabled=true;btn.textContent="Resetting...";}
+ if(msg){msg.style.color="var(--accent)";msg.textContent="Nire-reset at sini-sync sa cloud...";}
+ try{fetch("/api/backup",{method:"POST"}).catch(function(){});}catch(e){}
+ var nowIso=new Date().toISOString();
+ var cleared=Object.keys(LOCAL_DB.requests||{}).length;
+ LOCAL_DB.requests={};
+ SET.reset={at:nowIso,by:ME?(ME.name+" ("+ME.role+")"):(role()||"User"),cleared:cleared,_updatedAt:nowIso};
+ LOCAL_DB.settings=LOCAL_DB.settings||{};
+ LOCAL_DB.settings.reset=SET.reset;
+ window._notifyCol("requests");
+ window._notifyCol("settings");
+ log("Reset Compilation Data ("+cleared+" record(s) cleared)","compilation");
+ saveLocalDb(false,true);
+ if(window.MhcCloudSync&&typeof window.MhcCloudSync.forceSync==="function"){
+  try{await window.MhcCloudSync.forceSync();}catch(e){}
+ }
+ COMP={form:"",status:"",agency:"",dept:"",from:"",to:"",q:""};
+ COMP_RESET_OPEN=false;
+ COMP_NOTICE="\u2713 Na-reset na ang Compilation ("+cleared+" record(s) cleared) at na-sync sa Cloud.";
+ draw();
+}
 function vCompilation(){
  var list=filteredCompilation();
  var dc=getFormDC("compilation");
@@ -1267,6 +1318,18 @@ function vCompilation(){
   var acts="<button class='mini' onclick=\"openReq('"+r.id+"')\">View / Print</button>"+(r.data&&r.data.medFile&&r.data.medFile.data?" <button class='mini' onclick=\"viewReqFile('"+r.id+"','medFile')\" style='color:var(--accent);font-weight:600;'>📎 Med Cert</button>":"");
   return "<tr><td>"+(idx+1)+"</td><td><b>"+esc(r.id)+"</b></td><td class='sm'>"+dt(r.filed)+"</td><td>"+esc(r.title)+"</td><td><b>"+esc(r.name)+"</b>"+((r.data&&r.data.empid)?"<div class='sm'>ID: "+esc(r.data.empid)+"</div>":"")+"</td><td>"+esc(r.agency)+"<div class='sm'>"+esc(r.dept)+"</div></td><td class='sm'>"+detail(r)+"</td><td><span class='bd' style='border-color:"+(SCOL[r.status]||"var(--line)")+"'>"+esc(r.status)+"</span>"+flag(r)+"</td><td class='sm'>"+trail+"</td><td>"+acts+"</td></tr>";
  }).join("")||"<tr><td colspan='10' class='sm' style='text-align:center;padding:16px'>Walang matching applications sa napiling filter.</td></tr>";
+ var noticeHtml=COMP_NOTICE?"<div class='msg' style='color:var(--accent);font-weight:600;margin-top:8px'>"+esc(COMP_NOTICE)+"</div>":"";
+ var resetBoxHtml=COMP_RESET_OPEN?
+  "<div style='margin-top:12px;border:1.5px solid #c62828;border-radius:10px;padding:14px;background:var(--bg)'>"+
+   "<div style='font-weight:700;color:#c62828;margin-bottom:4px'>\u26a0\ufe0f Reset Compilation Data</div>"+
+   "<p class='sm' style='margin:0 0 10px'>Buburahin nito ang lahat ng naka-compile na applications sa Compilation at isi-sync sa Cloud. Mag-export muna ng CSV o PDF backup kung kinakailangan. I-type ang reset password para magpatuloy.</p>"+
+   "<div style='display:flex;gap:8px;flex-wrap:wrap;align-items:center;max-width:500px'>"+
+    "<input id='comp_rst_pw' type='password' autocomplete='off' placeholder='Enter password...' style='flex:1;min-width:190px' onkeydown=\"if(event.key==='Enter')confirmCompReset()\">"+
+    "<button type='button' id='comp_rst_btn' class='mini' style='background:#c62828;color:#fff;border-color:#c62828;font-weight:600;padding:8px 14px' onclick='confirmCompReset()'>Confirm Reset</button>"+
+    "<button type='button' class='mini' style='padding:8px 12px' onclick='closeCompReset()'>Cancel</button>"+
+   "</div>"+
+   "<div class='msg' id='comp_rst_msg'></div>"+
+  "</div>":"";
  P("<div class='panel'><h3>Compilation of All Applications</h3>"+
   "<div class='dc-bar'><span>Document Code: <b>"+esc(dc.code||"\u2014")+"</b></span><span>Rev. No.: <b>"+esc(dc.rev||"\u2014")+"</b></span><span>Effectivity Date: <b>"+(dc.eff?fmt("date",dc.eff):"\u2014")+"</b></span>"+(dc.inherited?"<span>(Using App default)</span>":"")+"</div>"+
   "<div class='comp-filters'>"+
@@ -1283,8 +1346,9 @@ function vCompilation(){
    "<button class='mini' style='font-weight:600' onclick='printCompilation()'>🖨️ Print / Save PDF</button>"+
    "<button class='mini' onclick='downloadCompilationHtml()'>💾 Download HTML</button>"+
    "<button class='mini' onclick='resetCompFilters()'>↺ Reset Filters</button>"+
+   "<button type='button' class='mini' style='color:#c62828;border-color:#c62828;font-weight:600' onclick='openCompReset()'>🗑️ Reset Compilation</button>"+
    "<span class='sm' style='margin-left:auto'><b>"+list.length+"</b> application(s)</span>"+
-  "</div>"+
+  "</div>"+noticeHtml+resetBoxHtml+
   "<div class='kpis' style='margin-top:12px'>"+K("Total Compiled",list.length)+K("Pending / In Process",pend)+K("Approved / Completed",appr)+
    FK.map(function(k){return K(FORMS[k].label,counts[k])}).join("")+"</div></div>"+
   "<div class='panel wrap' style='margin-top:14px'><table><thead><tr><th>#</th><th>Ref No.</th><th>Filed</th><th>Form</th><th>Employee</th><th>Agency / Dept</th><th>Details</th><th>Status</th><th>Approval &amp; Gate Trail</th><th>Actions</th></tr></thead><tbody>"+rows+"</tbody></table></div>");

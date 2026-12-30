@@ -266,25 +266,38 @@
   }
 
   function mergeHrDatasets(local, cloud) {
+    const lSet = (local && local.settings && typeof local.settings === 'object') ? local.settings : {};
+    const cSet = (cloud && cloud.settings && typeof cloud.settings === 'object') ? cloud.settings : {};
+    const resetAt = Math.max(
+      parseTs(lSet && lSet.reset && lSet.reset.at),
+      parseTs(cSet && cSet.reset && cSet.reset.at)
+    );
+
     const lReq = (local && local.requests && typeof local.requests === 'object') ? local.requests : {};
     const cReq = (cloud && cloud.requests && typeof cloud.requests === 'object') ? cloud.requests : {};
     const requests = {};
     new Set([...Object.keys(cReq), ...Object.keys(lReq)]).forEach(id => {
       const lr = lReq[id];
       const cr = cReq[id];
-      if (lr && !cr) { requests[id] = lr; return; }
-      if (cr && !lr) { requests[id] = cr; return; }
-      const lt = reqLatestTs(lr);
-      const ct = reqLatestTs(cr);
-      if (ct > lt) {
-        requests[id] = cr;
-      } else if (lt > ct) {
-        requests[id] = lr;
-      } else {
-        const lh = Array.isArray(lr.history) ? lr.history.length : 0;
-        const ch = Array.isArray(cr.history) ? cr.history.length : 0;
-        requests[id] = ch >= lh ? cr : lr;
+      let chosen = null;
+      if (lr && !cr) chosen = lr;
+      else if (cr && !lr) chosen = cr;
+      else if (lr && cr) {
+        const lt = reqLatestTs(lr);
+        const ct = reqLatestTs(cr);
+        if (ct > lt) {
+          chosen = cr;
+        } else if (lt > ct) {
+          chosen = lr;
+        } else {
+          const lh = Array.isArray(lr.history) ? lr.history.length : 0;
+          const ch = Array.isArray(cr.history) ? cr.history.length : 0;
+          chosen = ch >= lh ? cr : lr;
+        }
       }
+      if (!chosen) return;
+      if (resetAt > 0 && reqLatestTs(chosen) <= resetAt) return;
+      requests[id] = chosen;
     });
 
     const lAcc = (local && local.accounts && typeof local.accounts === 'object') ? local.accounts : {};
@@ -301,10 +314,8 @@
       else accounts[id] = ca;
     });
 
-    const lSet = (local && local.settings && typeof local.settings === 'object') ? local.settings : {};
-    const cSet = (cloud && cloud.settings && typeof cloud.settings === 'object') ? cloud.settings : {};
     const settings = {};
-    new Set(['app', 'forms', 'rev', ...Object.keys(cSet), ...Object.keys(lSet)]).forEach(k => {
+    new Set(['app', 'forms', 'rev', 'reset', ...Object.keys(cSet), ...Object.keys(lSet)]).forEach(k => {
       const ls = lSet[k];
       const cs = cSet[k];
       if (!ls && !cs) return;

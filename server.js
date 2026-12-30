@@ -131,21 +131,34 @@ function hasNonEmptyProps(obj) {
 }
 
 function mergeHrDatasetsServer(current, incoming) {
+  const cSet = (current && current.settings && typeof current.settings === 'object') ? current.settings : {};
+  const iSet = (incoming && incoming.settings && typeof incoming.settings === 'object') ? incoming.settings : {};
+  const resetAt = Math.max(
+    parseTs(cSet && cSet.reset && cSet.reset.at),
+    parseTs(iSet && iSet.reset && iSet.reset.at)
+  );
+
   const cReq = (current && current.requests && typeof current.requests === 'object') ? current.requests : {};
   const iReq = (incoming && incoming.requests && typeof incoming.requests === 'object') ? incoming.requests : {};
   const requests = {};
   new Set([...Object.keys(cReq), ...Object.keys(iReq)]).forEach(id => {
     const cr = cReq[id], ir = iReq[id];
-    if (ir && !cr) { requests[id] = ir; return; }
-    if (cr && !ir) { requests[id] = cr; return; }
-    const ct = reqLatestTs(cr), it = reqLatestTs(ir);
-    if (it > ct) requests[id] = ir;
-    else if (ct > it) requests[id] = cr;
-    else {
-      const ch = Array.isArray(cr.history) ? cr.history.length : 0;
-      const ih = Array.isArray(ir.history) ? ir.history.length : 0;
-      requests[id] = ih >= ch ? ir : cr;
+    let chosen = null;
+    if (ir && !cr) chosen = ir;
+    else if (cr && !ir) chosen = cr;
+    else if (cr && ir) {
+      const ct = reqLatestTs(cr), it = reqLatestTs(ir);
+      if (it > ct) chosen = ir;
+      else if (ct > it) chosen = cr;
+      else {
+        const ch = Array.isArray(cr.history) ? cr.history.length : 0;
+        const ih = Array.isArray(ir.history) ? ir.history.length : 0;
+        chosen = ih >= ch ? ir : cr;
+      }
     }
+    if (!chosen) return;
+    if (resetAt > 0 && reqLatestTs(chosen) <= resetAt) return;
+    requests[id] = chosen;
   });
 
   const cAcc = (current && current.accounts && typeof current.accounts === 'object') ? current.accounts : {};
@@ -159,10 +172,8 @@ function mergeHrDatasetsServer(current, incoming) {
     accounts[id] = it > ct ? ia : ca;
   });
 
-  const cSet = (current && current.settings && typeof current.settings === 'object') ? current.settings : {};
-  const iSet = (incoming && incoming.settings && typeof incoming.settings === 'object') ? incoming.settings : {};
   const settings = {};
-  new Set(['app', 'forms', 'rev', ...Object.keys(cSet), ...Object.keys(iSet)]).forEach(k => {
+  new Set(['app', 'forms', 'rev', 'reset', ...Object.keys(cSet), ...Object.keys(iSet)]).forEach(k => {
     const cs = cSet[k], is = iSet[k];
     if (!cs && !is) return;
     if (is && !cs) { settings[k] = is; return; }
